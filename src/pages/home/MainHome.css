@@ -124,6 +124,20 @@
 .cart-summary > div strong { color: #24231f; font-weight: 500; }
 .cart-summary > p { margin: 8px 0 17px; color: #929087; font-size: 9px; }
 .cart-summary > button { width: 100%; }
+.cart-summary > .cart-payment-back { width: auto; min-height: 0; margin: -2px 0 14px; padding: 0; color: #806b50; background: transparent; font-size: 9px; letter-spacing: .02em; text-transform: none; }
+.cart-summary > .cart-payment-back:hover { color: #24231f; background: transparent; }
+.cart-payment-title { margin-bottom: 14px; align-items: center; }
+.cart-payment-title span { color: #6f6b63; font-size: 10px; }
+.cart-payment-title strong { color: #24231f; font-size: 13px; }
+.cart-payment-methods { margin: 0 0 12px; padding: 0; border: 0; display: grid; gap: 6px; }
+.cart-payment-methods legend { margin-bottom: 8px; color: #6f6b63; font-size: 9px; }
+.cart-payment-methods label { min-height: 43px; padding: 7px 9px; border: 1px solid var(--line); display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.cart-payment-methods label.is-selected { border-color: #8c7559; background: #faf8f4; }
+.cart-payment-methods input { margin: 0; accent-color: #8c7559; }
+.cart-payment-methods label span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cart-payment-methods label strong { color: #33312b; font-size: 9px; font-weight: 500; }
+.cart-payment-methods label small { color: #929087; font-size: 8px; }
+.cart-summary > .cart-payment-note { margin: 8px 0 14px; line-height: 1.5; }
 
 @media (min-width: 1441px) { .editorial-hero { min-height: 610px; } }
 @media (max-width: 900px) {

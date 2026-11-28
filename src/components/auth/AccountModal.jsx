@@ -166,31 +166,34 @@ function CustomerOrderHistory({ orders, error, isLoading, token, onRefresh }) {
 }
 
 function CustomerOrderCard({ order, token }) {
-  const [isDownloadingReceipt, setIsDownloadingReceipt] = useState(false)
-  const [receiptError, setReceiptError] = useState('')
+  const [isOpeningInvoice, setIsOpeningInvoice] = useState(false)
+  const [invoiceError, setInvoiceError] = useState('')
   const status = order.status || 'pending'
   const currentStep = orderProgressSteps.findIndex((step) => step.value === status)
   const statusText = order.status_label || ({ pending: 'Pendente', processing: 'A processar', shipped: 'Enviada', delivered: 'Entregue', cancelled: 'Cancelada' }[status] || status)
   const payment = order.payments?.[0]
   const orderDate = order.created_at ? new Date(order.created_at).toLocaleDateString('pt-MZ', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
-  const downloadReceipt = async () => {
-    setReceiptError('')
-    setIsDownloadingReceipt(true)
+  const openInvoice = async () => {
+    setInvoiceError('')
+    setIsOpeningInvoice(true)
+    const printWindow = window.open('about:blank', '_blank')
+    if (!printWindow) {
+      setInvoiceError('Permite a abertura da factura no navegador para a imprimir.')
+      setIsOpeningInvoice(false)
+      return
+    }
+    printWindow.opener = null
     try {
-      const pdf = await ordersApi.receipt(token, order.id)
+      const pdf = await ordersApi.invoice(token, order.id)
       const url = URL.createObjectURL(pdf)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `recibo-${order.order_number}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      printWindow.location.href = url
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (error) {
-      setReceiptError(error.message)
+      printWindow.close()
+      setInvoiceError(error.message)
     } finally {
-      setIsDownloadingReceipt(false)
+      setIsOpeningInvoice(false)
     }
   }
 
@@ -207,8 +210,8 @@ function CustomerOrderCard({ order, token }) {
         <div className="account-order-items">{(order.items || []).map((item) => <div className="account-order-item" key={item.id}><span>{item.product_name} <small>x {item.quantity}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div>
         <div className="account-order-total"><span>Total da encomenda</span><strong>{formatMzn(order.total)}</strong></div>
         <p className="account-order-payment">Pagamento: {payment ? `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
-        {payment?.receipt_available && <button className="account-order-receipt" type="button" onClick={downloadReceipt} disabled={isDownloadingReceipt}>{isDownloadingReceipt ? 'A preparar recibo...' : 'Baixar recibo PDF'}</button>}
-        {receiptError && <p className="account-order-receipt-error" role="alert">{receiptError}</p>}
+        {payment?.invoice_available && <button className="account-order-receipt" type="button" onClick={openInvoice} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar factura...' : 'Imprimir factura'}</button>}
+        {invoiceError && <p className="account-order-receipt-error" role="alert">{invoiceError}</p>}
         {order.notes && <p className="account-order-notes">Informacao da loja: {order.notes}</p>}
       </details>
     </article>

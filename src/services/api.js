@@ -67,24 +67,28 @@ export const cartApi = {
 
 export const ordersApi = {
   list: (token) => apiRequest('orders/', { token }),
-  checkout: (token, notes = '') => apiRequest('orders/', { method: 'POST', token, body: { notes } }),
-  receipt: async (token, orderId) => {
+  checkout: (token, method, notes = '') => apiRequest('orders/', { method: 'POST', token, body: { method, notes } }),
+  invoice: async (token, orderId) => {
     let response
     try {
-      response = await fetch(`${API_BASE_URL}/orders/${orderId}/receipt/`, {
+      response = await fetch(`${API_BASE_URL}/orders/${orderId}/invoice/`, {
         headers: { Accept: 'application/pdf', Authorization: `Token ${token}` },
       })
     } catch {
-      throw new Error('Nao foi possivel contactar o backend para obter o recibo.')
+      throw new Error('Nao foi possivel contactar o backend para abrir a factura.')
     }
 
     if (!response.ok) {
       const contentType = response.headers.get('content-type') || ''
       const data = contentType.includes('application/json') ? await response.json() : await response.text()
-      throw new Error(readableError(data, `Erro ${response.status} ao obter o recibo.`))
+      throw new Error(readableError(data, `Erro ${response.status} ao abrir a factura.`))
     }
     return response.blob()
   },
+}
+
+export const paymentsApi = {
+  options: () => apiRequest('payments/options/'),
 }
 
 export const adminApi = {

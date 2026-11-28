@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import AccountModal from '../../components/auth/AccountModal.jsx'
 import heroImage from '../../assets/img/Fundo1.png'
-import { cartApi, catalogApi, listResults, normalizeImageUrl, ordersApi } from '../../services/api.js'
+import { cartApi, catalogApi, listResults, normalizeImageUrl, ordersApi, paymentsApi } from '../../services/api.js'
 import { formatMzn } from '../../utils/currency.js'
 import './MainHome.css'
 
@@ -41,6 +41,15 @@ const socialProfiles = [
   { name: 'TikTok', url: 'https://www.tiktok.com/@malvinoluxe' },
 ]
 
+const paymentMethods = [
+  { value: 'mpesa', label: 'M-Pesa', detail: 'Pagamento móvel' },
+  { value: 'phone_transfer', label: 'Transferência por telefone', detail: 'Confirmação automática pelo provedor' },
+  { value: 'visa', label: 'Visa', detail: 'Débito ou crédito' },
+  { value: 'mbway', label: 'MB WAY', detail: 'Pagamento móvel' },
+  { value: 'apple_pay', label: 'Apple Pay', detail: 'Carteira digital' },
+  { value: 'google_pay', label: 'Google Pay', detail: 'Carteira digital' },
+]
+
 function SocialIcon({ name }) {
   const props = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
   if (name === 'Instagram') return <svg {...props}><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.7" cy="6.7" r=".8" fill="currentColor" stroke="none" /></svg>
@@ -54,8 +63,12 @@ function MainHome({ session, onSession, onLogout }) {
   const [guestCart, setGuestCart] = useState([])
   const [serverCart, setServerCart] = useState(null)
   const [cartError, setCartError] = useState('')
-  const [orderMessage, setOrderMessage] = useState('')
   const [cartOpen, setCartOpen] = useState(false)
+  const [checkoutStep, setCheckoutStep] = useState('cart')
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('phone_transfer')
+  const [paymentConfig, setPaymentConfig] = useState({ phone_transfer_number: '', test_mode: false })
+  const [isPaying, setIsPaying] = useState(false)
+  const [orderMessage, setOrderMessage] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -90,6 +103,15 @@ function MainHome({ session, onSession, onLogout }) {
     return () => { active = false }
   }, [isCustomer, session?.token])
 
+  useEffect(() => {
+    if (checkoutStep !== 'payment') return undefined
+    let active = true
+    paymentsApi.options()
+      .then((options) => { if (active) setPaymentConfig(options) })
+      .catch((error) => { if (active) setCartError(error.message) })
+    return () => { active = false }
+  }, [checkoutStep])
+
   const productCategories = useMemo(() => [...new Set(products.map((product) => product.category).filter(Boolean))].sort((left, right) => left.localeCompare(right, 'pt')), [products])
   const visibleProducts = useMemo(() => {
     const term = searchTerm.trim().toLocaleLowerCase('pt')
@@ -119,7 +141,7 @@ function MainHome({ session, onSession, onLogout }) {
 
   const addToCart = async (product) => {
     setCartError('')
-    setOrderMessage('')
+    setCheckoutStep('cart')
     if (isCustomer && product.id) {
       try {
         await cartApi.add(session.token, product.id)
@@ -139,6 +161,7 @@ function MainHome({ session, onSession, onLogout }) {
   }
 
   const changeQuantity = async (item, quantity) => {
+    setCheckoutStep('cart')
     if (isCustomer) {
       try {
         if (quantity < 1) await cartApi.remove(session.token, item.cartItemId)
@@ -150,18 +173,52 @@ function MainHome({ session, onSession, onLogout }) {
     setGuestCart((items) => items.flatMap((entry) => entry.name !== item.name ? [entry] : quantity > 0 ? [{ ...entry, quantity }] : []))
   }
 
-  const handleCheckout = async () => {
+  const handleCheckout = () => {
     if (!isCustomer) {
       setCartOpen(false)
       setAccountOpen(true)
       return
     }
     setCartError('')
+    setCheckoutStep('payment')
+  }
+
+  const handlePayment = async () => {
+    setCartError('')
+    setOrderMessage('')
+    if (selectedPaymentMethod !== 'phone_transfer') {
+      setCartError('Este método ainda não está ligado a um provedor de pagamentos.')
+      return
+    }
+    if (!paymentConfig.test_mode) {
+      setCartError('O provedor ainda não está ligado. Nenhum valor foi cobrado e a encomenda não foi criada.')
+      return
+    }
+
+    const invoiceWindow = window.open('about:blank', '_blank')
+    if (!invoiceWindow) {
+      setCartError('Permite a abertura de uma nova janela para veres a factura de teste.')
+      return
+    }
+    invoiceWindow.opener = null
+    setIsPaying(true)
     try {
-      const order = await ordersApi.checkout(session.token)
-      setOrderMessage(`Encomenda ${order.order_number} registada. Pagamento presencial em dinheiro pendente.`)
+      const order = await ordersApi.checkout(session.token, selectedPaymentMethod)
+      const payment = order.payments?.find((entry) => entry.status === 'test_paid' && entry.invoice_available)
+      if (!payment) throw new Error('O pagamento de teste nao foi concluido.')
+      const pdf = await ordersApi.invoice(session.token, order.id)
+      const url = URL.createObjectURL(pdf)
+      invoiceWindow.location.href = url
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+      setOrderMessage(`Teste concluido. A encomenda ${order.order_number} e a factura foram geradas; nenhum valor real foi transferido.`)
       await refreshCart()
-    } catch (error) { setCartError(error.message) }
+      setCheckoutStep('cart')
+    } catch (error) {
+      invoiceWindow.close()
+      setCartError(error.message)
+    } finally {
+      setIsPaying(false)
+    }
   }
 
   const handleAuthSuccess = async (nextSession) => {
@@ -290,7 +347,7 @@ function MainHome({ session, onSession, onLogout }) {
           <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title">
             <div className="cart-heading"><div><p className="eyebrow">A tua seleção</p><h2 id="cart-title">Saco de compras <span>({cartCount})</span></h2></div><button type="button" onClick={() => setCartOpen(false)} aria-label="Fechar saco">×</button></div>
             {cartItems.length === 0 ? (
-              <div className="cart-empty"><Icon name="bag" size={28} /><p>O teu saco está vazio.</p>{cartError && <p className="cart-error" role="alert">{cartError}</p>}{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}<button className="cart-continue" type="button" onClick={() => setCartOpen(false)}>Descobrir a coleção</button></div>
+              <div className="cart-empty"><Icon name="bag" size={28} /><p>O teu saco está vazio.</p>{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}{cartError && <p className="cart-error" role="alert">{cartError}</p>}<button className="cart-continue" type="button" onClick={() => setCartOpen(false)}>Descobrir a coleção</button></div>
             ) : (
               <>
                 <div className="cart-item-list">
@@ -303,7 +360,35 @@ function MainHome({ session, onSession, onLogout }) {
                     </article>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatMzn(cartTotal)}</strong></div><p>Os custos de envio sao calculados na finalizacao.</p><p>O pagamento e feito presencialmente, em dinheiro, depois de submeteres a encomenda.</p>{cartError && <p className="cart-error" role="alert">{cartError}</p>}{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}<button type="button" onClick={handleCheckout}>{isCustomer ? 'Finalizar encomenda' : 'Entrar para finalizar'}</button></div>
+                <div className="cart-summary">
+                  {checkoutStep === 'cart' ? (
+                    <>
+                      <div><span>Subtotal</span><strong>{formatMzn(cartTotal)}</strong></div>
+                      <p>Os custos de envio sao calculados na finalizacao.</p>
+                      {cartError && <p className="cart-error" role="alert">{cartError}</p>}
+                      <button type="button" onClick={handleCheckout}>{isCustomer ? 'Pagar' : 'Entrar para pagar'}</button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="cart-payment-back" type="button" onClick={() => { setCheckoutStep('cart'); setCartError('') }}>Voltar ao saco</button>
+                      <div className="cart-payment-title"><span>Passo 2 · Pagamento</span><strong>{formatMzn(cartTotal)}</strong></div>
+                      <fieldset className="cart-payment-methods">
+                        <legend>Escolhe o método de pagamento</legend>
+                        {paymentMethods.map((method) => (
+                          <label className={selectedPaymentMethod === method.value ? 'is-selected' : ''} key={method.value}>
+                            <input type="radio" name="payment-method" value={method.value} checked={selectedPaymentMethod === method.value} onChange={() => { setSelectedPaymentMethod(method.value); setCartError('') }} />
+                            <span><strong>{method.label}</strong><small>{method.detail}</small></span>
+                          </label>
+                        ))}
+                      </fieldset>
+                      {selectedPaymentMethod === 'phone_transfer' && <div className="cart-payment-recipient"><span>Contacto para receber</span><strong>{paymentConfig.phone_transfer_number || 'Número da loja ainda não configurado'}</strong></div>}
+                      {paymentConfig.test_mode && <p className="cart-payment-test">Modo de teste: não será transferido dinheiro. O sistema vai gerar uma factura marcada como teste.</p>}
+                      {cartError && <p className="cart-error" role="alert">{cartError}</p>}
+                      <p className="cart-payment-note">Após a confirmação do pagamento, a encomenda é finalizada e a factura fica disponível para imprimir.</p>
+                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A processar teste...' : `Pagar ${formatMzn(cartTotal)}`}</button>
+                    </>
+                  )}
+                </div>
               </>
             )}
           </aside>
