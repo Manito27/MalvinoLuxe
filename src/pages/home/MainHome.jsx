@@ -1,15 +1,29 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import AccountModal from '../../components/auth/AccountModal.jsx'
 import heroImage from '../../assets/img/Fundo1.png'
+import { cartApi, catalogApi, listResults, normalizeImageUrl, ordersApi } from '../../services/api.js'
 import { formatMzn } from '../../utils/currency.js'
 import './MainHome.css'
 
-const products = [
+const fallbackProducts = [
   { name: 'Blazer de linho', category: 'Alfaiataria', price: 89, label: 'Mais vendido', image: 'https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=900&q=85', alt: 'Blazer masculino em tom neutro', tone: 'stone' },
   { name: 'Calças de corte clássico', category: 'Essenciais', price: 64, label: '', image: 'https://images.unsplash.com/photo-1624378439575-d8705ad7ae80?auto=format&fit=crop&w=900&q=85', alt: 'Calças clássicas de corte moderno', tone: 'navy' },
   { name: 'Colete de lã texturada', category: 'Alfaiataria', price: 72, label: 'Novo', image: 'https://images.unsplash.com/photo-1593032465175-481ac7f401a0?auto=format&fit=crop&w=900&q=85', alt: 'Visual masculino elegante em tons terrosos', tone: 'brown' },
   { name: 'Camisa Oxford', category: 'Essenciais', price: 48, label: '', image: 'https://images.unsplash.com/photo-1603252109303-2751441dd157?auto=format&fit=crop&w=900&q=85', alt: 'Camisa masculina de algodão', tone: 'white' },
 ]
+
+function normalizeProduct(product) {
+  const labels = { best_seller: 'Mais vendido', new: 'Novo' }
+  return {
+    ...product,
+    category: product.category_name || product.category?.name || product.category || 'Coleção',
+    price: Number(product.price) || 0,
+    image: normalizeImageUrl(product.image || product.image_url),
+    alt: product.alt || product.name,
+    label: labels[product.label] || product.label || '',
+    tone: product.tone || 'stone',
+  }
+}
 
 function Icon({ name, size = 20 }) {
   const props = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -21,27 +35,145 @@ function Icon({ name, size = 20 }) {
   return <svg {...props}><path d="M5 12h14M13 6l6 6-6 6" /></svg>
 }
 
-function MainHome({ onAdminLogin }) {
-  const [cartItems, setCartItems] = useState([])
+const socialProfiles = [
+  { name: 'Instagram', url: 'https://www.instagram.com/malvinoluxe/' },
+  { name: 'Facebook', url: 'https://www.facebook.com/malvinoluxe' },
+  { name: 'TikTok', url: 'https://www.tiktok.com/@malvinoluxe' },
+]
+
+function SocialIcon({ name }) {
+  const props = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+  if (name === 'Instagram') return <svg {...props}><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.7" cy="6.7" r=".8" fill="currentColor" stroke="none" /></svg>
+  if (name === 'Facebook') return <svg {...props}><path d="M14.2 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.5 1.6-1.5h1.7V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H8v3h2.8v8z" /></svg>
+  return <svg {...props}><path d="M14.2 4v10.1a3.3 3.3 0 1 1-3-3.3" /><path d="M14.2 4c.5 2.8 2.2 4.5 5 4.7" /></svg>
+}
+
+function MainHome({ session, onSession, onLogout }) {
+  const [products, setProducts] = useState(fallbackProducts)
+  const [catalogError, setCatalogError] = useState('')
+  const [guestCart, setGuestCart] = useState([])
+  const [serverCart, setServerCart] = useState(null)
+  const [cartError, setCartError] = useState('')
+  const [orderMessage, setOrderMessage] = useState('')
   const [cartOpen, setCartOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
-  const [user, setUser] = useState(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [categoryFilter, setCategoryFilter] = useState('Todas')
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false)
+  const isCustomer = Boolean(session?.token && session.account?.role === 'customer')
+
+  useEffect(() => {
+    let active = true
+    catalogApi.products()
+      .then((data) => {
+        const backendProducts = listResults(data).map(normalizeProduct)
+        if (active) {
+          setProducts(backendProducts)
+          setCatalogError('')
+        }
+      })
+      .catch((error) => { if (active) setCatalogError(error.message) })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!isCustomer) {
+      setServerCart(null)
+      return undefined
+    }
+    let active = true
+    cartApi.current(session.token)
+      .then((cart) => { if (active) { setServerCart(cart); setCartError('') } })
+      .catch((error) => { if (active) setCartError(error.message) })
+    return () => { active = false }
+  }, [isCustomer, session?.token])
+
+  const productCategories = useMemo(() => [...new Set(products.map((product) => product.category).filter(Boolean))].sort((left, right) => left.localeCompare(right, 'pt')), [products])
   const visibleProducts = useMemo(() => {
     const term = searchTerm.trim().toLocaleLowerCase('pt')
-    if (!term) return products
-    return products.filter((product) => `${product.name} ${product.category}`.toLocaleLowerCase('pt').includes(term))
-  }, [searchTerm])
+    return products.filter((product) => {
+      const matchesCategory = categoryFilter === 'Todas' || product.category === categoryFilter
+      const matchesSearch = !term || `${product.name} ${product.category}`.toLocaleLowerCase('pt').includes(term)
+      return matchesCategory && matchesSearch
+    })
+  }, [categoryFilter, products, searchTerm])
+  const selectCategory = (category) => {
+    setCategoryFilter(category)
+    setCategoryMenuOpen(false)
+    setMobileMenuOpen(false)
+    document.getElementById('colecao')?.scrollIntoView({ behavior: 'smooth' })
+  }
+  const cartItems = isCustomer
+    ? listResults(serverCart?.items).map((item) => ({ ...normalizeProduct(item.product), cartItemId: item.id, quantity: item.quantity }))
+    : guestCart
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
-  const cartTotal = cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
-  const addToCart = (product) => {
-    setCartItems((items) => {
+  const cartTotal = isCustomer ? Number(serverCart?.subtotal || 0) : cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
+
+  const refreshCart = async () => {
+    const cart = await cartApi.current(session.token)
+    setServerCart(cart)
+    return cart
+  }
+
+  const addToCart = async (product) => {
+    setCartError('')
+    setOrderMessage('')
+    if (isCustomer && product.id) {
+      try {
+        await cartApi.add(session.token, product.id)
+        await refreshCart()
+      } catch (error) { setCartError(error.message) }
+      return
+    }
+    if (isCustomer) {
+      setCartError('Este artigo de demonstração ainda não está disponível no backend.')
+      return
+    }
+    setGuestCart((items) => {
       const existingItem = items.find((item) => item.name === product.name)
       if (existingItem) return items.map((item) => item.name === product.name ? { ...item, quantity: item.quantity + 1 } : item)
       return [...items, { ...product, quantity: 1 }]
     })
+  }
+
+  const changeQuantity = async (item, quantity) => {
+    if (isCustomer) {
+      try {
+        if (quantity < 1) await cartApi.remove(session.token, item.cartItemId)
+        else await cartApi.update(session.token, item.cartItemId, quantity)
+        await refreshCart()
+      } catch (error) { setCartError(error.message) }
+      return
+    }
+    setGuestCart((items) => items.flatMap((entry) => entry.name !== item.name ? [entry] : quantity > 0 ? [{ ...entry, quantity }] : []))
+  }
+
+  const handleCheckout = async () => {
+    if (!isCustomer) {
+      setCartOpen(false)
+      setAccountOpen(true)
+      return
+    }
+    setCartError('')
+    try {
+      const order = await ordersApi.checkout(session.token)
+      setOrderMessage(`Encomenda ${order.order_number} registada. Pagamento presencial em dinheiro pendente.`)
+      await refreshCart()
+    } catch (error) { setCartError(error.message) }
+  }
+
+  const handleAuthSuccess = async (nextSession) => {
+    if (nextSession.account.role === 'customer' && guestCart.length > 0) {
+      try {
+        for (const item of guestCart) {
+          if (item.id) await cartApi.add(nextSession.token, item.id, item.quantity)
+        }
+        setGuestCart([])
+      } catch (error) { setCartError(error.message) }
+    }
+    onSession(nextSession)
   }
 
   return (
@@ -52,19 +184,26 @@ function MainHome({ onAdminLogin }) {
       </div>
 
       <header className="site-header">
-        <button className="icon-button menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((open) => !open)}>
+        <button className="icon-button menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={mobileMenuOpen} onClick={() => { setMobileMenuOpen((open) => !open); setCategoryMenuOpen(false) }}>
           <Icon name={mobileMenuOpen ? 'close' : 'menu'} />
         </button>
         <nav className={`primary-nav${mobileMenuOpen ? ' is-open' : ''}`} aria-label="Navegação principal">
           <a href="#inicio" onClick={() => setMobileMenuOpen(false)}>Início</a>
           <a href="#colecao" onClick={() => setMobileMenuOpen(false)}>Coleção</a>
+          <div className="nav-category">
+            <button className="nav-category-toggle" type="button" aria-expanded={categoryMenuOpen} aria-controls="nav-category-menu" onClick={() => setCategoryMenuOpen((open) => !open)}>Categoria <span aria-hidden="true" /></button>
+            {categoryMenuOpen && <div className="nav-category-menu" id="nav-category-menu" role="group" aria-label="Filtrar por categoria">
+              <button className={categoryFilter === 'Todas' ? 'is-active' : ''} type="button" onClick={() => selectCategory('Todas')}>Todas as categorias</button>
+              {productCategories.map((category) => <button className={categoryFilter === category ? 'is-active' : ''} type="button" key={category} onClick={() => selectCategory(category)}>{category}</button>)}
+            </div>}
+          </div>
           <a href="#sobre" onClick={() => setMobileMenuOpen(false)}>A marca</a>
           <a href="#contacto" onClick={() => setMobileMenuOpen(false)}>Contacto</a>
         </nav>
         <a className="wordmark" href="#inicio" aria-label="Malvino Luxe — página inicial">Malvino <span>Luxe</span></a>
         <div className="header-actions">
           <button className={`icon-button search-toggle${searchOpen ? ' is-active' : ''}`} type="button" aria-label={searchOpen ? 'Fechar pesquisa' : 'Pesquisar produtos'} aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}><Icon name="search" /></button>
-          <button className="icon-button account-link" type="button" aria-label={user ? `Conta de ${user.name}` : 'Iniciar sessão ou registar'} onClick={() => setAccountOpen(true)}><Icon name="user" /></button>
+          <button className="icon-button account-link" type="button" aria-label={session?.account ? `Conta de ${session.account.name}` : 'Iniciar sessão ou registar'} onClick={() => setAccountOpen(true)}><Icon name="user" /></button>
           <button className="icon-button cart-button" type="button" aria-label={`Saco de compras, ${cartCount} artigos`} aria-expanded={cartOpen} onClick={() => setCartOpen(true)}><Icon name="bag" /><span className="cart-count">{cartCount}</span></button>
         </div>
       </header>
@@ -80,11 +219,11 @@ function MainHome({ onAdminLogin }) {
       <main id="inicio">
         <section className="editorial-hero" aria-labelledby="hero-title">
           <div className="hero-copy">
-            <p className="eyebrow"><span className="eyebrow-line" /> Coleção Primavera · 2026</p>
+            <p className="eyebrow">Coleção Primavera · 2026</p>
             <h1 id="hero-title">O essencial<br />bem vestido.</h1>
             <p className="hero-description">Peças intemporais, pensadas para acompanhar o teu ritmo e marcar presença em qualquer ocasião.</p>
             <a className="button button-dark" href="#colecao">Explorar coleção <Icon name="arrow" size={16} /></a>
-            <div className="hero-note"><span>01</span><span className="note-rule" /><span>Estilo que permanece</span></div>
+            <div className="hero-note"><span>01</span><span>Estilo que permanece</span></div>
           </div>
           <div className="hero-image-wrap">
             <img className="hero-image" src={heroImage} alt="Campanha Malvino Atelier com modelos vestidos para uma ocasião elegante" />
@@ -96,6 +235,11 @@ function MainHome({ onAdminLogin }) {
           <div className="section-heading">
             <div><p className="eyebrow">Escolhas Malvino Luxe</p><h2 id="collection-title">Peças para ficar.</h2></div>
             <a className="text-link" href="#colecao">Ver toda a coleção <Icon name="arrow" size={15} /></a>
+          </div>
+          {catalogError && <p className="empty-search" role="status">Não foi possível actualizar o catálogo: {catalogError}</p>}
+          <div className="collection-filters" role="group" aria-label="Filtrar artigos por categoria">
+            <button className={categoryFilter === 'Todas' ? 'is-active' : ''} type="button" aria-pressed={categoryFilter === 'Todas'} onClick={() => setCategoryFilter('Todas')}>Todas</button>
+            {productCategories.map((category) => <button className={categoryFilter === category ? 'is-active' : ''} type="button" aria-pressed={categoryFilter === category} key={category} onClick={() => setCategoryFilter(category)}>{category}</button>)}
           </div>
           {visibleProducts.length > 0 ? (
             <div className="product-grid">
@@ -115,7 +259,7 @@ function MainHome({ onAdminLogin }) {
                 </article>
               ))}
             </div>
-          ) : <p className="empty-search">Não encontrámos produtos para “{searchTerm}”. Experimenta outra pesquisa.</p>}
+          ) : <p className="empty-search">{categoryFilter !== 'Todas' ? 'Ainda nao ha artigos na categoria ' + categoryFilter + '.' : searchTerm ? 'Nao encontramos artigos para "' + searchTerm + '". Experimenta outra pesquisa.' : 'Ainda nao ha artigos no catalogo.'}</p>}
         </section>
 
         <section className="brand-note" id="sobre">
@@ -126,10 +270,19 @@ function MainHome({ onAdminLogin }) {
       </main>
 
       <footer className="site-footer" id="contacto">
-        <a className="wordmark footer-wordmark" href="#inicio">Malvino <span>Luxe</span></a>
-        <p>Veste o que fica.</p>
-        <a href="mailto:ola@malvinoluxe.com">Fala connosco <Icon name="arrow" size={14} /></a>
-        <span className="copyright">© {new Date().getFullYear()} Malvino Luxe</span>
+        <div className="footer-main">
+          <div className="footer-brand-column">
+            <a className="wordmark footer-wordmark" href="#inicio">Malvino <span>Luxe</span></a>
+            <p>Veste o que fica. Essenciais contemporâneos para todos os dias.</p>
+            <div className="footer-socials" id="redes-sociais" aria-label="Redes sociais Malvino Luxe">
+              {socialProfiles.map((social) => <a key={social.name} href={social.url} target="_blank" rel="noreferrer" aria-label={'Malvino Luxe no ' + social.name} title={social.name}><SocialIcon name={social.name} /></a>)}
+            </div>
+          </div>
+          <div className="footer-column"><h2>Explorar</h2><a href="#colecao">Coleção</a><a href="#sobre">A marca</a><a href="#contacto">Contacto</a></div>
+          <div className="footer-column"><h2>Contactos</h2><p>Para apoio, dúvidas sobre artigos e encomendas, fala connosco pelas redes sociais.</p><a href="#redes-sociais">Instagram, Facebook e TikTok</a></div>
+          <div className="footer-column"><h2>Informações</h2><p>Moda, calçado e acessórios.</p><p>Preços apresentados em Meticais (MZN).</p><p>Moçambique</p></div>
+        </div>
+        <div className="footer-bottom"><span>© {new Date().getFullYear()} Malvino Luxe</span><span>Elegância para todos os dias</span></div>
       </footer>
 
       {cartOpen && (
@@ -137,7 +290,7 @@ function MainHome({ onAdminLogin }) {
           <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title">
             <div className="cart-heading"><div><p className="eyebrow">A tua seleção</p><h2 id="cart-title">Saco de compras <span>({cartCount})</span></h2></div><button type="button" onClick={() => setCartOpen(false)} aria-label="Fechar saco">×</button></div>
             {cartItems.length === 0 ? (
-              <div className="cart-empty"><Icon name="bag" size={28} /><p>O teu saco está vazio.</p><button className="cart-continue" type="button" onClick={() => setCartOpen(false)}>Descobrir a coleção</button></div>
+              <div className="cart-empty"><Icon name="bag" size={28} /><p>O teu saco está vazio.</p>{cartError && <p className="cart-error" role="alert">{cartError}</p>}{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}<button className="cart-continue" type="button" onClick={() => setCartOpen(false)}>Descobrir a coleção</button></div>
             ) : (
               <>
                 <div className="cart-item-list">
@@ -145,12 +298,12 @@ function MainHome({ onAdminLogin }) {
                     <article className="cart-item" key={item.name}>
                       <img src={item.image} alt={item.alt} />
                       <div className="cart-item-copy"><p className="product-category">{item.category}</p><h3>{item.name}</h3><p>{formatMzn(item.price)}</p>
-                        <div className="cart-quantity"><button type="button" aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => setCartItems((items) => items.flatMap((entry) => entry.name !== item.name ? [entry] : entry.quantity > 1 ? [{ ...entry, quantity: entry.quantity - 1 }] : []))}>−</button><span>{item.quantity}</span><button type="button" aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => addToCart(item)}>+</button><button className="cart-remove" type="button" onClick={() => setCartItems((items) => items.filter((entry) => entry.name !== item.name))}>Remover</button></div>
+                      <div className="cart-quantity"><button type="button" aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity - 1)}>−</button><span>{item.quantity}</span><button type="button" aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity + 1)}>+</button><button className="cart-remove" type="button" onClick={() => changeQuantity(item, 0)}>Remover</button></div>
                       </div>
                     </article>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatMzn(cartTotal)}</strong></div><p>Os custos de envio são calculados na finalização.</p><button type="button" onClick={() => setCartOpen(false)}>Continuar a comprar</button></div>
+                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatMzn(cartTotal)}</strong></div><p>Os custos de envio sao calculados na finalizacao.</p><p>O pagamento e feito presencialmente, em dinheiro, depois de submeteres a encomenda.</p>{cartError && <p className="cart-error" role="alert">{cartError}</p>}{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}<button type="button" onClick={handleCheckout}>{isCustomer ? 'Finalizar encomenda' : 'Entrar para finalizar'}</button></div>
               </>
             )}
           </aside>
@@ -160,10 +313,11 @@ function MainHome({ onAdminLogin }) {
       <AccountModal
         isOpen={accountOpen}
         onClose={() => setAccountOpen(false)}
-        user={user}
-        onAuthSuccess={setUser}
-        onAdminLogin={(admin) => { setAccountOpen(false); onAdminLogin(admin) }}
-        onLogout={() => { setUser(null); setAccountOpen(false) }}
+        user={session?.account || null}
+        token={session?.token}
+        onAuthSuccess={handleAuthSuccess}
+        onAdminLogin={onSession}
+        onLogout={async () => { setAccountOpen(false); await onLogout() }}
       />
     </div>
   )
