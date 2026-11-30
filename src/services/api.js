@@ -72,7 +72,7 @@ export const ordersApi = {
     let response
     try {
       response = await fetch(`${API_BASE_URL}/orders/${orderId}/invoice/`, {
-        headers: { Accept: 'application/pdf', Authorization: `Token ${token}` },
+        headers: { Accept: '*/*', Authorization: `Token ${token}` },
       })
     } catch {
       throw new Error('Nao foi possivel contactar o backend para abrir a factura.')
@@ -102,6 +102,8 @@ export const adminApi = {
   orders: (token) => apiRequest('admin/orders/', { token }),
   updateOrder: (token, orderId, changes) => apiRequest(`admin/orders/${orderId}/`, { method: 'PATCH', token, body: changes }),
   payments: (token) => apiRequest('admin/payments/', { token }),
+  approveCashPayment: (token, paymentId) => apiRequest(`admin/payments/${paymentId}/approve-cash/`, { method: 'POST', token }),
+  invoice: (token, orderId) => ordersApi.invoice(token, orderId),
 }
 
 export function normalizeImageUrl(value) {

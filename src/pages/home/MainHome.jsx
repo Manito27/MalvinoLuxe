@@ -42,12 +42,10 @@ const socialProfiles = [
 ]
 
 const paymentMethods = [
-  { value: 'mpesa', label: 'M-Pesa', detail: 'Pagamento móvel' },
-  { value: 'phone_transfer', label: 'Transferência por telefone', detail: 'Confirmação automática pelo provedor' },
-  { value: 'visa', label: 'Visa', detail: 'Débito ou crédito' },
-  { value: 'mbway', label: 'MB WAY', detail: 'Pagamento móvel' },
-  { value: 'apple_pay', label: 'Apple Pay', detail: 'Carteira digital' },
-  { value: 'google_pay', label: 'Google Pay', detail: 'Carteira digital' },
+  { value: 'mpesa', label: 'M-Pesa', detail: 'Checkout seguro PaySuite' },
+  { value: 'emola', label: 'e-Mola', detail: 'Checkout seguro PaySuite' },
+  { value: 'credit_card', label: 'Cartão bancário', detail: 'Visa ou Mastercard via PaySuite' },
+  { value: 'cash', label: 'Dinheiro físico', detail: 'Aprovação manual pelo administrador' },
 ]
 
 function SocialIcon({ name }) {
@@ -65,8 +63,8 @@ function MainHome({ session, onSession, onLogout }) {
   const [cartError, setCartError] = useState('')
   const [cartOpen, setCartOpen] = useState(false)
   const [checkoutStep, setCheckoutStep] = useState('cart')
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('phone_transfer')
-  const [paymentConfig, setPaymentConfig] = useState({ phone_transfer_number: '', test_mode: false })
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('mpesa')
+  const [paymentConfig, setPaymentConfig] = useState({ paysuite_enabled: false })
   const [isPaying, setIsPaying] = useState(false)
   const [orderMessage, setOrderMessage] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
@@ -75,6 +73,7 @@ function MainHome({ session, onSession, onLogout }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [categoryFilter, setCategoryFilter] = useState('Todas')
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false)
+  const [selectedProduct, setSelectedProduct] = useState(null)
   const isCustomer = Boolean(session?.token && session.account?.role === 'customer')
 
   useEffect(() => {
@@ -107,7 +106,11 @@ function MainHome({ session, onSession, onLogout }) {
     if (checkoutStep !== 'payment') return undefined
     let active = true
     paymentsApi.options()
-      .then((options) => { if (active) setPaymentConfig(options) })
+      .then((options) => {
+        if (!active) return
+        setPaymentConfig(options)
+        if (!options.paysuite_enabled) setSelectedPaymentMethod('cash')
+      })
       .catch((error) => { if (active) setCartError(error.message) })
     return () => { active = false }
   }, [checkoutStep])
@@ -132,6 +135,9 @@ function MainHome({ session, onSession, onLogout }) {
     : guestCart
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = isCustomer ? Number(serverCart?.subtotal || 0) : cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
+  const availablePaymentMethods = paymentConfig.paysuite_enabled
+    ? paymentMethods
+    : paymentMethods.filter((method) => method.value === 'cash')
 
   const refreshCart = async () => {
     const cart = await cartApi.current(session.token)
@@ -160,6 +166,13 @@ function MainHome({ session, onSession, onLogout }) {
     })
   }
 
+  const addSelectedProductToCart = async () => {
+    if (!selectedProduct) return
+    await addToCart(selectedProduct)
+    setSelectedProduct(null)
+    setCartOpen(true)
+  }
+
   const changeQuantity = async (item, quantity) => {
     setCheckoutStep('cart')
     if (isCustomer) {
@@ -186,35 +199,19 @@ function MainHome({ session, onSession, onLogout }) {
   const handlePayment = async () => {
     setCartError('')
     setOrderMessage('')
-    if (selectedPaymentMethod !== 'phone_transfer') {
-      setCartError('Este método ainda não está ligado a um provedor de pagamentos.')
-      return
-    }
-    if (!paymentConfig.test_mode) {
-      setCartError('O provedor ainda não está ligado. Nenhum valor foi cobrado e a encomenda não foi criada.')
-      return
-    }
-
-    const invoiceWindow = window.open('about:blank', '_blank')
-    if (!invoiceWindow) {
-      setCartError('Permite a abertura de uma nova janela para veres a factura de teste.')
-      return
-    }
-    invoiceWindow.opener = null
     setIsPaying(true)
     try {
       const order = await ordersApi.checkout(session.token, selectedPaymentMethod)
-      const payment = order.payments?.find((entry) => entry.status === 'test_paid' && entry.invoice_available)
-      if (!payment) throw new Error('O pagamento de teste nao foi concluido.')
-      const pdf = await ordersApi.invoice(session.token, order.id)
-      const url = URL.createObjectURL(pdf)
-      invoiceWindow.location.href = url
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
-      setOrderMessage(`Teste concluido. A encomenda ${order.order_number} e a factura foram geradas; nenhum valor real foi transferido.`)
+      if (selectedPaymentMethod === 'cash') {
+        setOrderMessage(`Encomenda ${order.order_number} criada. Entrega o dinheiro físico e aguarda a aprovação do administrador para imprimir a factura.`)
+        await refreshCart()
+        setCheckoutStep('cart')
+        return
+      }
+      if (!order.checkout_url) throw new Error('O PaySuite não devolveu um endereço de pagamento válido.')
+      window.location.assign(order.checkout_url)
       await refreshCart()
-      setCheckoutStep('cart')
     } catch (error) {
-      invoiceWindow.close()
       setCartError(error.message)
     } finally {
       setIsPaying(false)
@@ -301,11 +298,24 @@ function MainHome({ session, onSession, onLogout }) {
           {visibleProducts.length > 0 ? (
             <div className="product-grid">
               {visibleProducts.map((product, index) => (
-                <article className="product-card" key={product.name}>
+                <article
+                  className="product-card"
+                  key={product.name}
+                  role="button"
+                  tabIndex="0"
+                  aria-label={`Ver detalhes de ${product.name}`}
+                  onClick={() => setSelectedProduct(product)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      setSelectedProduct(product)
+                    }
+                  }}
+                >
                   <div className="product-image-wrap">
                     <img src={product.image} alt={product.alt} loading="lazy" />
                     {product.label && <span className="product-label">{product.label}</span>}
-                    <button className="quick-add" type="button" onClick={() => addToCart(product)} aria-label={`Adicionar ${product.name} ao saco`}><span>Adicionar</span><span aria-hidden="true">+</span></button>
+                    <button className="quick-add" type="button" onClick={(event) => { event.stopPropagation(); addToCart(product) }} aria-label={`Adicionar ${product.name} ao saco`}><span>Adicionar</span><span aria-hidden="true">+</span></button>
                     <span className="product-index">0{index + 1}</span>
                   </div>
                   <div className="product-info">
@@ -342,6 +352,29 @@ function MainHome({ session, onSession, onLogout }) {
         <div className="footer-bottom"><span>© {new Date().getFullYear()} Malvino Luxe</span><span>Elegância para todos os dias</span></div>
       </footer>
 
+      {selectedProduct && (
+        <div className="product-details-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedProduct(null) }}>
+          <section className="product-details-modal" role="dialog" aria-modal="true" aria-labelledby="product-details-title">
+            <button className="product-details-close" type="button" onClick={() => setSelectedProduct(null)} aria-label="Fechar detalhes">×</button>
+            <div className="product-details-content">
+              <div className="product-details-image-wrap"><img src={selectedProduct.image} alt={selectedProduct.alt} /></div>
+              <div className="product-details-copy">
+                <p className="eyebrow">{selectedProduct.category}</p>
+                <h2 id="product-details-title">{selectedProduct.name}</h2>
+                {selectedProduct.label && <span className="product-details-label">{selectedProduct.label}</span>}
+                <p className="product-details-price">{formatMzn(selectedProduct.price)}</p>
+                {selectedProduct.description && <p className="product-details-description">{selectedProduct.description}</p>}
+                <dl className="product-details-meta">
+                  <div><dt>Cor</dt><dd><span className={`tone-dot tone-${selectedProduct.tone}`} />Cor selecionada</dd></div>
+                  {selectedProduct.stock !== undefined && <div><dt>Disponibilidade</dt><dd>{selectedProduct.stock > 0 ? `${selectedProduct.stock} em stock` : 'Sem stock'}</dd></div>}
+                </dl>
+                <button className="product-details-add" type="button" onClick={addSelectedProductToCart}>Adicionar ao saco <span aria-hidden="true">+</span></button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
       {cartOpen && (
         <div className="cart-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setCartOpen(false) }}>
           <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title">
@@ -374,18 +407,18 @@ function MainHome({ session, onSession, onLogout }) {
                       <div className="cart-payment-title"><span>Passo 2 · Pagamento</span><strong>{formatMzn(cartTotal)}</strong></div>
                       <fieldset className="cart-payment-methods">
                         <legend>Escolhe o método de pagamento</legend>
-                        {paymentMethods.map((method) => (
+                        {availablePaymentMethods.map((method) => (
                           <label className={selectedPaymentMethod === method.value ? 'is-selected' : ''} key={method.value}>
                             <input type="radio" name="payment-method" value={method.value} checked={selectedPaymentMethod === method.value} onChange={() => { setSelectedPaymentMethod(method.value); setCartError('') }} />
                             <span><strong>{method.label}</strong><small>{method.detail}</small></span>
                           </label>
                         ))}
                       </fieldset>
-                      {selectedPaymentMethod === 'phone_transfer' && <div className="cart-payment-recipient"><span>Contacto para receber</span><strong>{paymentConfig.phone_transfer_number || 'Número da loja ainda não configurado'}</strong></div>}
-                      {paymentConfig.test_mode && <p className="cart-payment-test">Modo de teste: não será transferido dinheiro. O sistema vai gerar uma factura marcada como teste.</p>}
+                      {!paymentConfig.paysuite_enabled && <p className="cart-payment-test">Os pagamentos PaySuite ainda não estão configurados. Por agora, usa dinheiro físico.</p>}
+                      {selectedPaymentMethod === 'cash' && <p className="cart-payment-test">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
                       {cartError && <p className="cart-error" role="alert">{cartError}</p>}
                       <p className="cart-payment-note">Após a confirmação do pagamento, a encomenda é finalizada e a factura fica disponível para imprimir.</p>
-                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A processar teste...' : `Pagar ${formatMzn(cartTotal)}`}</button>
+                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A preparar pagamento...' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : `Pagar ${formatMzn(cartTotal)}`}</button>
                     </>
                   )}
                 </div>

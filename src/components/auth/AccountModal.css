@@ -59,7 +59,9 @@
 .account-order-item strong, .account-order-total strong { color: #33312b; font-size: 9px; white-space: nowrap; }
 .account-order-total { border-top: 1px solid #f0efeb; }
 .account-order-payment, .account-order-notes { margin: 6px 0 0; color: #77746d; font-size: 9px; line-height: 1.5; }
-.account-order-receipt { margin-top: 10px; padding: 8px 10px; border: 1px solid #8c7559; color: #6b5944; background: #fff; cursor: pointer; font-size: 9px; }
+.account-order-receipt-actions { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 7px; }
+.account-order-receipt { padding: 8px 10px; border: 1px solid #8c7559; color: #6b5944; background: #fff; cursor: pointer; font-size: 9px; }
+.account-order-receipt-print { color: #fff; background: #8c7559; }
 .account-order-receipt:disabled { opacity: .6; cursor: wait; }
 .account-order-receipt-error { margin: 7px 0 0; color: #a04d43; font-size: 9px; }
 .account-logout { width: 100%; margin-top: 12px; padding: 12px; border: 1px solid #e5e2dc; background: transparent; color: #5f5c55; cursor: pointer; font-size: 10px; }

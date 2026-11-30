@@ -36,6 +36,9 @@ function MainAdmin({ admin, token, onLogout }) {
   const [articleError, setArticleError] = useState('')
   const [orderActionError, setOrderActionError] = useState('')
   const [savingOrderId, setSavingOrderId] = useState(null)
+  const [approvingPaymentId, setApprovingPaymentId] = useState(null)
+  const [previewingPaymentId, setPreviewingPaymentId] = useState(null)
+  const [printingPaymentId, setPrintingPaymentId] = useState(null)
   const [showArticleForm, setShowArticleForm] = useState(false)
   const [editingArticle, setEditingArticle] = useState(null)
   const [selectedArticle, setSelectedArticle] = useState(null)
@@ -153,6 +156,54 @@ function MainAdmin({ admin, token, onLogout }) {
     }
   }
 
+  const approveCashPayment = async (payment) => {
+    setOrderActionError('')
+    setApprovingPaymentId(payment.id)
+    try {
+      const updated = await adminApi.approveCashPayment(token, payment.id)
+      setPayments((items) => items.map((item) => item.id === payment.id ? updated : item))
+      setOrders((items) => items.map((order) => order.id === payment.order
+        ? { ...order, status: order.status === 'pending' ? 'processing' : order.status, payments: (order.payments || []).map((item) => item.id === payment.id ? { ...item, ...updated, status: updated.status, status_label: updated.status_label, paid_at: updated.paid_at, invoice_available: true } : item) }
+        : order))
+    } catch (error) {
+      setOrderActionError(error.message)
+    } finally {
+      setApprovingPaymentId(null)
+    }
+  }
+
+  const openPaymentInvoice = async (payment, shouldPrint = false) => {
+    const invoiceWindow = window.open('about:blank', '_blank')
+    if (!invoiceWindow) {
+      setOrderActionError('Permite a abertura de uma nova janela para abrir a factura.')
+      return
+    }
+    invoiceWindow.opener = null
+    setOrderActionError('')
+    const setAction = shouldPrint ? setPrintingPaymentId : setPreviewingPaymentId
+    setAction(payment.id)
+    try {
+      const pdf = await adminApi.invoice(token, payment.order)
+      const url = URL.createObjectURL(pdf)
+      invoiceWindow.location.href = url
+      if (shouldPrint) {
+        window.setTimeout(() => {
+          invoiceWindow.focus()
+          invoiceWindow.print()
+        }, 1200)
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (error) {
+      invoiceWindow.close()
+      setOrderActionError(error.message)
+    } finally {
+      setAction(null)
+    }
+  }
+
+  const previewPaymentInvoice = (payment) => openPaymentInvoice(payment, false)
+  const printPaymentInvoice = (payment) => openPaymentInvoice(payment, true)
+
   const handleArticleImageChange = (event) => {
     const file = event.target.files?.[0]
     setArticleImageError('')
@@ -212,7 +263,7 @@ function MainAdmin({ admin, token, onLogout }) {
           {activeView === 'overview' && <Overview onNavigate={setActiveView} orders={orders} articles={articles} customers={customers} />}
           {activeView === 'articles' && <Articles articles={articles} showForm={showArticleForm} editingArticle={editingArticle} onSave={saveArticle} isSaving={isSavingArticle} imagePreview={articleImage} imageError={articleImageError} error={articleError} onImageChange={handleArticleImageChange} onEdit={editArticle} onTogglePublication={toggleArticlePublication} onDelete={removeArticle} selectedArticle={selectedArticle} onViewDetails={setSelectedArticle} onCloseDetails={() => setSelectedArticle(null)} />}
           {activeView === 'customers' && <Customers customers={customers} />}
-          {activeView === 'payments' && <Payments payments={payments} />}
+          {activeView === 'payments' && <Payments payments={payments} orders={orders} onApproveCash={approveCashPayment} approvingPaymentId={approvingPaymentId} onPreviewInvoice={previewPaymentInvoice} previewingPaymentId={previewingPaymentId} onPrintInvoice={printPaymentInvoice} printingPaymentId={printingPaymentId} error={orderActionError} />}
           {activeView === 'orders' && <Orders orders={orders} onUpdateOrder={updateOrder} savingOrderId={savingOrderId} error={orderActionError} />}
           {activeView === 'reports' && <Reports />}
           {activeView === 'settings' && <Settings admin={admin} />}
@@ -356,15 +407,51 @@ const orderStatusOptions = [
   { value: 'cancelled', label: 'Cancelada' },
 ]
 
-function Payments({ payments }) {
+function Payments({ payments, orders, onApproveCash, approvingPaymentId, onPreviewInvoice, previewingPaymentId, onPrintInvoice, printingPaymentId, error }) {
+  const [selectedPaymentId, setSelectedPaymentId] = useState(null)
+  const selectedPayment = payments.find((payment) => payment.id === selectedPaymentId)
+  const selectedOrder = selectedPayment ? orders.find((order) => order.id === selectedPayment.order) : null
+
   return (
     <section className="admin-panel">
-      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Consulta os estados confirmados automaticamente pelo provedor.</p></div></div>
-      <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Referencia</th><th>Encomenda</th><th>Metodo</th><th>Valor</th><th>Estado</th></tr></thead><tbody>{payments.map((payment) => (
-        <tr key={payment.id}><td><strong>{payment.reference}</strong></td><td>{payment.order_number}</td><td>{payment.method_label || payment.method}</td><td>{formatMzn(payment.amount)}</td><td>{payment.status_label || payment.status}</td></tr>
+      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Confirma pagamentos PaySuite e aprova o dinheiro físico recebido.</p></div></div>
+      {error && <p className="admin-data-message is-error" role="alert">{error}</p>}
+      <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Referência</th><th>Encomenda</th><th>Método</th><th>Valor</th><th>Estado</th><th>Ação</th></tr></thead><tbody>{payments.map((payment) => (
+        <tr key={payment.id}><td><strong>{payment.reference}</strong></td><td>{payment.order_number}</td><td>{payment.method_label || payment.method}</td><td>{formatMzn(payment.amount)}</td><td>{payment.status_label || payment.status}</td><td><div className="admin-payment-actions"><button className="admin-action-button" type="button" onClick={() => setSelectedPaymentId(payment.id)}>Detalhes</button>{payment.method === 'cash' && payment.status === 'pending' ? <button className="admin-action-button" type="button" disabled={approvingPaymentId === payment.id} onClick={() => onApproveCash(payment)}>{approvingPaymentId === payment.id ? 'A aprovar...' : 'Aprovar dinheiro'}</button> : payment.invoice_available || payment.status === 'confirmed' ? <><button className="admin-action-button" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPreviewInvoice(payment)}>{previewingPaymentId === payment.id ? 'A preparar...' : 'Visualizar'}</button><button className="admin-action-button admin-action-button-primary" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPrintInvoice(payment)}>{printingPaymentId === payment.id ? 'A preparar...' : 'Imprimir'}</button></> : null}</div></td></tr>
       ))}</tbody></table></div>
-      {payments.length === 0 && <p className="admin-data-message">Os pagamentos confirmados aparecerao aqui automaticamente.</p>}
+      {payments.length === 0 && <p className="admin-data-message">Ainda não existem pagamentos registados.</p>}
+      {selectedPayment && <PaymentDetails payment={selectedPayment} order={selectedOrder} onClose={() => setSelectedPaymentId(null)} />}
     </section>
+  )
+}
+
+function PaymentDetails({ payment, order, onClose }) {
+  const statusClass = payment.status === 'failed' ? 'is-failed' : payment.status === 'pending' ? 'is-pending' : payment.status === 'confirmed' ? 'is-confirmed' : 'is-muted'
+  return (
+    <div className="admin-modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="admin-detail-modal admin-payment-detail-modal" role="dialog" aria-modal="true" aria-labelledby="payment-detail-title">
+        <button className="admin-detail-close" type="button" aria-label="Fechar detalhes do pagamento" onClick={onClose}>×</button>
+        <p className="admin-overline">Detalhes do pagamento</p>
+        <h2 id="payment-detail-title">{payment.reference}</h2>
+        <div className="admin-payment-detail-summary">
+          <div><span>Estado</span><strong className={'admin-status-pill ' + statusClass}>{payment.status_label || payment.status}</strong></div>
+          <div><span>Método</span><strong>{payment.method_label || payment.method}</strong></div>
+          <div><span>Valor</span><strong>{formatMzn(payment.amount)}</strong></div>
+          <div><span>Encomenda</span><strong>{payment.order_number || order?.order_number || '—'}</strong></div>
+        </div>
+        <dl className="admin-payment-detail-list">
+          <div><dt>Provedor</dt><dd>{payment.provider || 'manual'}</dd></div>
+          <div><dt>ID no provedor</dt><dd>{payment.provider_payment_id || '—'}</dd></div>
+          {payment.status === 'failed' && <div className="admin-payment-failure"><dt>Motivo da falha</dt><dd>{payment.failure_reason || 'O provedor não forneceu um motivo.'}</dd></div>}
+          <div><dt>Criado em</dt><dd>{payment.created_at ? new Date(payment.created_at).toLocaleString('pt-MZ') : '—'}</dd></div>
+          <div><dt>Pago em</dt><dd>{payment.paid_at ? new Date(payment.paid_at).toLocaleString('pt-MZ') : '—'}</dd></div>
+        </dl>
+        <h3 className="admin-order-section-title">Artigos da compra</h3>
+        {order?.items?.length ? <div className="admin-order-items">{order.items.map((item) => <div className="admin-order-item" key={item.id}><span><strong>{item.product_name}</strong><small>{item.quantity} × {formatMzn(item.unit_price)}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div> : <p className="admin-order-empty">Os artigos da encomenda não estão disponíveis.</p>}
+        {order && <div className="admin-order-totals"><p><span>Subtotal</span><strong>{formatMzn(order.subtotal)}</strong></p><p><span>Entrega</span><strong>{formatMzn(order.delivery_fee)}</strong></p><p><span>Total</span><strong>{formatMzn(order.total)}</strong></p></div>}
+        <div className="admin-detail-actions"><button className="admin-secondary-button" type="button" onClick={onClose}>Fechar</button></div>
+      </section>
+    </div>
   )
 }
 

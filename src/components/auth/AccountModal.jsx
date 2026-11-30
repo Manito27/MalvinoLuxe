@@ -172,23 +172,29 @@ function CustomerOrderCard({ order, token }) {
   const payment = order.payments?.[0]
   const orderDate = order.created_at ? new Date(order.created_at).toLocaleDateString('pt-MZ', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
-  const openInvoice = async () => {
+  const openInvoice = async (shouldPrint = false) => {
     setInvoiceError('')
     setIsOpeningInvoice(true)
-    const printWindow = window.open('about:blank', '_blank')
-    if (!printWindow) {
-      setInvoiceError('Permite a abertura da factura no navegador para a imprimir.')
+    const invoiceWindow = window.open('about:blank', '_blank')
+    if (!invoiceWindow) {
+      setInvoiceError('Permite a abertura da pré-visualização da factura no navegador.')
       setIsOpeningInvoice(false)
       return
     }
-    printWindow.opener = null
+    invoiceWindow.opener = null
     try {
       const pdf = await ordersApi.invoice(token, order.id)
       const url = URL.createObjectURL(pdf)
-      printWindow.location.href = url
+      invoiceWindow.location.href = url
+      if (shouldPrint) {
+        window.setTimeout(() => {
+          invoiceWindow.focus()
+          invoiceWindow.print()
+        }, 1200)
+      }
       window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (error) {
-      printWindow.close()
+      invoiceWindow.close()
       setInvoiceError(error.message)
     } finally {
       setIsOpeningInvoice(false)
@@ -207,8 +213,8 @@ function CustomerOrderCard({ order, token }) {
         <summary>Ver detalhes da encomenda</summary>
         <div className="account-order-items">{(order.items || []).map((item) => <div className="account-order-item" key={item.id}><span>{item.product_name} <small>x {item.quantity}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div>
         <div className="account-order-total"><span>Total da encomenda</span><strong>{formatMzn(order.total)}</strong></div>
-        <p className="account-order-payment">Pagamento: {payment ? `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
-        {payment?.invoice_available && <button className="account-order-receipt" type="button" onClick={openInvoice} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar factura...' : 'Imprimir factura'}</button>}
+        <p className="account-order-payment">Pagamento: {payment ? payment.method === 'cash' && payment.status === 'pending' ? 'Dinheiro físico - aguarda aprovação do administrador' : `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
+        {payment?.invoice_available && <div className="account-order-receipt-actions"><button className="account-order-receipt" type="button" onClick={() => openInvoice(false)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar factura...' : 'Visualizar factura'}</button><button className="account-order-receipt account-order-receipt-print" type="button" onClick={() => openInvoice(true)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar...' : 'Imprimir factura'}</button></div>}
         {invoiceError && <p className="account-order-receipt-error" role="alert">{invoiceError}</p>}
         {order.notes && <p className="account-order-notes">Informacao da loja: {order.notes}</p>}
       </details>
