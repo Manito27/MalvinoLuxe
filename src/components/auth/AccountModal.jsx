@@ -65,16 +65,14 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
           email,
           password,
         })
-        : await authApi.login({ email, password })
-
-      if (accessType === 'admin' && session.account.role !== 'admin') {
-        try { await authApi.logout(session.token) } catch { /* The session is not kept in the browser. */ }
-        setError('Esta conta não tem permissões de administrador.')
-        return
-      }
+        : await authApi.login({ email, password, access_type: accessType })
 
       if (session.account.role === 'admin') onAdminLogin(session)
-      else await onAuthSuccess(session)
+      else if (session.account.role === 'customer') await onAuthSuccess(session)
+      else {
+        setError('Esta conta nao tem um tipo de acesso valido.')
+        return
+      }
       onClose()
     } catch (submitError) {
       setError(submitError.message || 'Não foi possível validar os dados da conta.')
