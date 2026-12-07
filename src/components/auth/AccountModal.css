@@ -43,13 +43,6 @@
 .account-order-status { padding: 5px 7px; color: #947444; background: #f7f0e4; font-size: 8px; white-space: nowrap; }
 .account-order-status.is-complete { color: #62816a; background: #edf4ed; }
 .account-order-status.is-cancelled { color: #a04d43; background: #fbefed; }
-.account-order-progress { margin: 18px 0 14px; padding: 0; display: flex; list-style: none; }
-.account-order-progress li { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #98948b; font-size: 8px; text-align: center; }
-.account-order-progress li > span { width: 9px; height: 9px; border: 1px solid #d9d5cc; border-radius: 50%; background: #fff; }
-.account-order-progress li:not(:last-child)::after { height: 1px; position: absolute; top: 4px; left: calc(50% + 7px); right: calc(-50% + 7px); content: ''; background: #e8e6e1; }
-.account-order-progress li.is-done, .account-order-progress li.is-current { color: #6b5944; }
-.account-order-progress li.is-done > span, .account-order-progress li.is-current > span { border-color: #8c7559; background: #8c7559; }
-.account-order-progress li.is-done:not(:last-child)::after { background: #8c7559; }
 .account-order-cancelled { margin: 14px 0; color: #a04d43; font-size: 9px; }
 .account-order-details { border-top: 1px solid #f0efeb; }
 .account-order-details summary { padding-top: 10px; color: #806b50; cursor: pointer; font-size: 9px; }

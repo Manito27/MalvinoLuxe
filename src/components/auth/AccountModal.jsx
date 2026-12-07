@@ -144,13 +144,6 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
   )
 }
 
-const orderProgressSteps = [
-  { value: 'pending', label: 'Recebida' },
-  { value: 'processing', label: 'Preparacao' },
-  { value: 'shipped', label: 'Enviada' },
-  { value: 'delivered', label: 'Entregue' },
-]
-
 function CustomerOrderHistory({ orders, error, isLoading, token, onRefresh }) {
   return (
     <section className="account-order-history" aria-labelledby="account-orders-title">
@@ -166,10 +159,14 @@ function CustomerOrderHistory({ orders, error, isLoading, token, onRefresh }) {
 function CustomerOrderCard({ order, token }) {
   const [isOpeningInvoice, setIsOpeningInvoice] = useState(false)
   const [invoiceError, setInvoiceError] = useState('')
-  const status = order.status || 'pending'
-  const currentStep = orderProgressSteps.findIndex((step) => step.value === status)
-  const statusText = order.status_label || ({ pending: 'Pendente', processing: 'A processar', shipped: 'Enviada', delivered: 'Entregue', cancelled: 'Cancelada' }[status] || status)
   const payment = order.payments?.[0]
+  const orderStatus = order.status || 'pending'
+  const status = payment?.status === 'confirmed' && !['delivered', 'cancelled'].includes(orderStatus)
+    ? 'shipped'
+    : orderStatus
+  const statusText = status === 'shipped' && payment?.status === 'confirmed'
+    ? 'Enviada'
+    : order.status_label || ({ pending: 'Pendente', processing: 'A processar', shipped: 'Enviada', delivered: 'Entregue', cancelled: 'Cancelada' }[status] || status)
   const orderDate = order.created_at ? new Date(order.created_at).toLocaleDateString('pt-MZ', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
   const openInvoice = async (shouldPrint = false) => {
@@ -204,16 +201,12 @@ function CustomerOrderCard({ order, token }) {
   return (
     <article className="account-order-card">
       <div className="account-order-top"><div><strong>{order.order_number}</strong><span>{orderDate}</span></div><span className={'account-order-status ' + (status === 'cancelled' ? 'is-cancelled' : status === 'delivered' ? 'is-complete' : '')}>{statusText}</span></div>
-      {status === 'cancelled' ? <p className="account-order-cancelled">Esta encomenda foi cancelada.</p> : (
-        <ol className="account-order-progress" aria-label={'Progresso da encomenda ' + order.order_number}>
-          {orderProgressSteps.map((step, index) => <li className={index < currentStep ? 'is-done' : index === currentStep ? 'is-current' : ''} key={step.value}><span aria-hidden="true" />{step.label}</li>)}
-        </ol>
-      )}
+      {status === 'cancelled' && <p className="account-order-cancelled">Esta encomenda foi cancelada.</p>}
       <details className="account-order-details">
         <summary>Ver detalhes da encomenda</summary>
         <div className="account-order-items">{(order.items || []).map((item) => <div className="account-order-item" key={item.id}><span>{item.product_name} <small>x {item.quantity}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div>
         <div className="account-order-total"><span>Total da encomenda</span><strong>{formatMzn(order.total)}</strong></div>
-        <p className="account-order-payment">Pagamento: {payment ? payment.method === 'cash' && payment.status === 'pending' ? 'Dinheiro físico - aguarda aprovação do administrador' : `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
+        <p className="account-order-payment">Pagamento: {payment ? payment.status === 'pending' && ['cash', 'bank_transfer'].includes(payment.method) ? `${payment.method_label || payment.method} - aguarda aprovação do administrador` : `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
         {payment?.invoice_available && <div className="account-order-receipt-actions"><button className="account-order-receipt" type="button" onClick={() => openInvoice(false)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar factura...' : 'Visualizar factura'}</button><button className="account-order-receipt account-order-receipt-print" type="button" onClick={() => openInvoice(true)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar...' : 'Imprimir factura'}</button></div>}
         {invoiceError && <p className="account-order-receipt-error" role="alert">{invoiceError}</p>}
         {order.notes && <p className="account-order-notes">Informacao da loja: {order.notes}</p>}

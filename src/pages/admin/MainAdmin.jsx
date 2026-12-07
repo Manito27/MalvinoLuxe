@@ -156,11 +156,11 @@ function MainAdmin({ admin, token, onLogout }) {
     }
   }
 
-  const approveCashPayment = async (payment) => {
+  const approveManualPayment = async (payment) => {
     setOrderActionError('')
     setApprovingPaymentId(payment.id)
     try {
-      const updated = await adminApi.approveCashPayment(token, payment.id)
+      const updated = await adminApi.approveManualPayment(token, payment.id)
       setPayments((items) => items.map((item) => item.id === payment.id ? updated : item))
       setOrders((items) => items.map((order) => order.id === payment.order
         ? { ...order, status: order.status === 'pending' ? 'processing' : order.status, payments: (order.payments || []).map((item) => item.id === payment.id ? { ...item, ...updated, status: updated.status, status_label: updated.status_label, paid_at: updated.paid_at, invoice_available: true } : item) }
@@ -263,7 +263,7 @@ function MainAdmin({ admin, token, onLogout }) {
           {activeView === 'overview' && <Overview onNavigate={setActiveView} orders={orders} articles={articles} customers={customers} />}
           {activeView === 'articles' && <Articles articles={articles} showForm={showArticleForm} editingArticle={editingArticle} onSave={saveArticle} isSaving={isSavingArticle} imagePreview={articleImage} imageError={articleImageError} error={articleError} onImageChange={handleArticleImageChange} onEdit={editArticle} onTogglePublication={toggleArticlePublication} onDelete={removeArticle} selectedArticle={selectedArticle} onViewDetails={setSelectedArticle} onCloseDetails={() => setSelectedArticle(null)} />}
           {activeView === 'customers' && <Customers customers={customers} />}
-          {activeView === 'payments' && <Payments payments={payments} orders={orders} onApproveCash={approveCashPayment} approvingPaymentId={approvingPaymentId} onPreviewInvoice={previewPaymentInvoice} previewingPaymentId={previewingPaymentId} onPrintInvoice={printPaymentInvoice} printingPaymentId={printingPaymentId} error={orderActionError} />}
+          {activeView === 'payments' && <Payments payments={payments} orders={orders} onApproveManual={approveManualPayment} approvingPaymentId={approvingPaymentId} onPreviewInvoice={previewPaymentInvoice} previewingPaymentId={previewingPaymentId} onPrintInvoice={printPaymentInvoice} printingPaymentId={printingPaymentId} error={orderActionError} />}
           {activeView === 'orders' && <Orders orders={orders} onUpdateOrder={updateOrder} savingOrderId={savingOrderId} error={orderActionError} />}
           {activeView === 'reports' && <Reports />}
           {activeView === 'settings' && <Settings admin={admin} />}
@@ -407,17 +407,17 @@ const orderStatusOptions = [
   { value: 'cancelled', label: 'Cancelada' },
 ]
 
-function Payments({ payments, orders, onApproveCash, approvingPaymentId, onPreviewInvoice, previewingPaymentId, onPrintInvoice, printingPaymentId, error }) {
+function Payments({ payments, orders, onApproveManual, approvingPaymentId, onPreviewInvoice, previewingPaymentId, onPrintInvoice, printingPaymentId, error }) {
   const [selectedPaymentId, setSelectedPaymentId] = useState(null)
   const selectedPayment = payments.find((payment) => payment.id === selectedPaymentId)
   const selectedOrder = selectedPayment ? orders.find((order) => order.id === selectedPayment.order) : null
 
   return (
     <section className="admin-panel">
-      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Confirma pagamentos PaySuite e aprova o dinheiro físico recebido.</p></div></div>
+      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Confirma pagamentos PaySuite e aprova transferências bancárias ou dinheiro recebido.</p></div></div>
       {error && <p className="admin-data-message is-error" role="alert">{error}</p>}
       <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Referência</th><th>Encomenda</th><th>Método</th><th>Valor</th><th>Estado</th><th>Ação</th></tr></thead><tbody>{payments.map((payment) => (
-        <tr key={payment.id}><td><strong>{payment.reference}</strong></td><td>{payment.order_number}</td><td>{payment.method_label || payment.method}</td><td>{formatMzn(payment.amount)}</td><td>{payment.status_label || payment.status}</td><td><div className="admin-payment-actions"><button className="admin-action-button" type="button" onClick={() => setSelectedPaymentId(payment.id)}>Detalhes</button>{payment.method === 'cash' && payment.status === 'pending' ? <button className="admin-action-button" type="button" disabled={approvingPaymentId === payment.id} onClick={() => onApproveCash(payment)}>{approvingPaymentId === payment.id ? 'A aprovar...' : 'Aprovar dinheiro'}</button> : payment.invoice_available || payment.status === 'confirmed' ? <><button className="admin-action-button" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPreviewInvoice(payment)}>{previewingPaymentId === payment.id ? 'A preparar...' : 'Visualizar'}</button><button className="admin-action-button admin-action-button-primary" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPrintInvoice(payment)}>{printingPaymentId === payment.id ? 'A preparar...' : 'Imprimir'}</button></> : null}</div></td></tr>
+        <tr key={payment.id}><td><strong>{payment.reference}</strong></td><td>{payment.order_number}</td><td>{payment.method_label || payment.method}</td><td>{formatMzn(payment.amount)}</td><td>{payment.status_label || payment.status}</td><td><div className="admin-payment-actions"><button className="admin-action-button" type="button" onClick={() => setSelectedPaymentId(payment.id)}>Detalhes</button>{(payment.method === 'cash' || payment.method === 'bank_transfer') && payment.status === 'pending' ? <button className="admin-action-button" type="button" disabled={approvingPaymentId === payment.id} onClick={() => onApproveManual(payment)}>{approvingPaymentId === payment.id ? 'A aprovar...' : payment.method === 'bank_transfer' ? 'Confirmar transferência' : 'Aprovar dinheiro'}</button> : payment.invoice_available || payment.status === 'confirmed' ? <><button className="admin-action-button" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPreviewInvoice(payment)}>{previewingPaymentId === payment.id ? 'A preparar...' : 'Visualizar'}</button><button className="admin-action-button admin-action-button-primary" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPrintInvoice(payment)}>{printingPaymentId === payment.id ? 'A preparar...' : 'Imprimir'}</button></> : null}</div></td></tr>
       ))}</tbody></table></div>
       {payments.length === 0 && <p className="admin-data-message">Ainda não existem pagamentos registados.</p>}
       {selectedPayment && <PaymentDetails payment={selectedPayment} order={selectedOrder} onClose={() => setSelectedPaymentId(null)} />}

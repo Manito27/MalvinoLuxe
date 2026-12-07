@@ -42,9 +42,14 @@ const socialProfiles = [
 ]
 
 const paymentMethods = [
+  { value: 'bank_transfer', label: 'Transferência bancária', detail: 'Confirmação manual após a transferência' },
   { value: 'mpesa', label: 'M-Pesa', detail: 'Checkout seguro PaySuite' },
   { value: 'emola', label: 'e-Mola', detail: 'Checkout seguro PaySuite' },
   { value: 'credit_card', label: 'Cartão bancário', detail: 'Visa ou Mastercard via PaySuite' },
+  { value: 'visa', label: 'Cartão Visa', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/visa.svg', testOnly: true },
+  { value: 'mbway', label: 'MB WAY', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/mb-way.svg', testOnly: true },
+  { value: 'paypal', label: 'PayPal', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/paypal.svg', testOnly: true },
+  { value: 'apple_pay', label: 'Apple Pay', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/apple-pay.svg', testOnly: true },
   { value: 'cash', label: 'Dinheiro físico', detail: 'Aprovação manual pelo administrador' },
 ]
 
@@ -64,7 +69,7 @@ function MainHome({ session, onSession, onLogout }) {
   const [cartOpen, setCartOpen] = useState(false)
   const [checkoutStep, setCheckoutStep] = useState('cart')
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('mpesa')
-  const [paymentConfig, setPaymentConfig] = useState({ paysuite_enabled: false })
+  const [paymentConfig, setPaymentConfig] = useState({ paysuite_enabled: false, bank_transfer_account: '5354567361084907' })
   const [isPaying, setIsPaying] = useState(false)
   const [orderMessage, setOrderMessage] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
@@ -109,7 +114,7 @@ function MainHome({ session, onSession, onLogout }) {
       .then((options) => {
         if (!active) return
         setPaymentConfig(options)
-        if (!options.paysuite_enabled) setSelectedPaymentMethod('cash')
+        if (!options.paysuite_enabled) setSelectedPaymentMethod('bank_transfer')
       })
       .catch((error) => { if (active) setCartError(error.message) })
     return () => { active = false }
@@ -135,9 +140,12 @@ function MainHome({ session, onSession, onLogout }) {
     : guestCart
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = isCustomer ? Number(serverCart?.subtotal || 0) : cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
-  const availablePaymentMethods = paymentConfig.paysuite_enabled
-    ? paymentMethods
-    : paymentMethods.filter((method) => method.value === 'cash')
+  const standardPaymentMethods = paymentConfig.paysuite_enabled
+    ? paymentMethods.filter((method) => !method.testOnly)
+    : paymentMethods.filter((method) => !method.testOnly && ['bank_transfer', 'cash'].includes(method.value))
+  const availablePaymentMethods = paymentConfig.test_methods_enabled
+    ? [...standardPaymentMethods, ...paymentMethods.filter((method) => method.testOnly)]
+    : standardPaymentMethods
 
   const refreshCart = async () => {
     const cart = await cartApi.current(session.token)
@@ -204,6 +212,20 @@ function MainHome({ session, onSession, onLogout }) {
       const order = await ordersApi.checkout(session.token, selectedPaymentMethod)
       if (selectedPaymentMethod === 'cash') {
         setOrderMessage(`Encomenda ${order.order_number} criada. Entrega o dinheiro físico e aguarda a aprovação do administrador para imprimir a factura.`)
+        await refreshCart()
+        setCheckoutStep('cart')
+        return
+      }
+      if (selectedPaymentMethod === 'bank_transfer') {
+        const account = paymentConfig.bank_transfer_account || '5354567361084907'
+        setOrderMessage(`Encomenda ${order.order_number} criada. Transfere ${formatMzn(order.total)} para a conta ${account}, indicando ${order.order_number} como referência. Aguarda a confirmação do administrador para imprimir a factura.`)
+        await refreshCart()
+        setCheckoutStep('cart')
+        return
+      }
+      const selectedMethod = paymentMethods.find((method) => method.value === selectedPaymentMethod)
+      if (selectedMethod?.testOnly) {
+        setOrderMessage(`Encomenda ${order.order_number} simulada com ${selectedMethod.label}. Nenhum pagamento real foi processado; a API deste método ainda não está integrada.`)
         await refreshCart()
         setCheckoutStep('cart')
         return
@@ -410,15 +432,17 @@ function MainHome({ session, onSession, onLogout }) {
                         {availablePaymentMethods.map((method) => (
                           <label className={selectedPaymentMethod === method.value ? 'is-selected' : ''} key={method.value}>
                             <input type="radio" name="payment-method" value={method.value} checked={selectedPaymentMethod === method.value} onChange={() => { setSelectedPaymentMethod(method.value); setCartError('') }} />
+                            {method.icon && <img src={method.icon} alt="" aria-hidden="true" />}
                             <span><strong>{method.label}</strong><small>{method.detail}</small></span>
                           </label>
                         ))}
                       </fieldset>
-                      {!paymentConfig.paysuite_enabled && <p className="cart-payment-test">Os pagamentos PaySuite ainda não estão configurados. Por agora, usa dinheiro físico.</p>}
+                      {!paymentConfig.paysuite_enabled && <p className="cart-payment-test">PaySuite ainda não está configurado. Podes pagar por transferência bancária ou em dinheiro.</p>}
                       {selectedPaymentMethod === 'cash' && <p className="cart-payment-test">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
+                      {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-test">Transfere {formatMzn(cartTotal)} para a conta <strong>{paymentConfig.bank_transfer_account || '5354567361084907'}</strong>. Depois de criar a encomenda, usa o número da encomenda como referência e aguarda a confirmação do administrador.</p>}
                       {cartError && <p className="cart-error" role="alert">{cartError}</p>}
                       <p className="cart-payment-note">Após a confirmação do pagamento, a encomenda é finalizada e a factura fica disponível para imprimir.</p>
-                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A preparar pagamento...' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : `Pagar ${formatMzn(cartTotal)}`}</button>
+                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A preparar pagamento...' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : selectedPaymentMethod === 'bank_transfer' ? 'Criar encomenda e ver dados bancários' : paymentMethods.find((method) => method.value === selectedPaymentMethod)?.testOnly ? 'Simular pagamento de teste' : `Pagar ${formatMzn(cartTotal)}`}</button>
                     </>
                   )}
                 </div>

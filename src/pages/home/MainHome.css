@@ -153,6 +153,7 @@
 .cart-payment-methods label { min-height: 43px; padding: 7px 9px; border: 1px solid var(--line); display: flex; align-items: center; gap: 9px; cursor: pointer; }
 .cart-payment-methods label.is-selected { border-color: #8c7559; background: #faf8f4; }
 .cart-payment-methods input { margin: 0; accent-color: #8c7559; }
+.cart-payment-methods label img { width: 48px; height: 24px; flex: 0 0 48px; object-fit: contain; }
 .cart-payment-methods label span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cart-payment-methods label strong { color: #33312b; font-size: 9px; font-weight: 500; }
 .cart-payment-methods label small { color: #929087; font-size: 8px; }

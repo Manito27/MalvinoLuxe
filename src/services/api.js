@@ -1,6 +1,4 @@
-const defaultApiUrl = import.meta.env.DEV
-  ? '/api/v1'
-  : 'https://malvinolux.onrender.com/api/v1'
+const defaultApiUrl = 'https://malvinolux.onrender.com/api/v1'
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || defaultApiUrl).replace(/\/+$/, '')
 
 function readableError(data, fallback) {
@@ -102,7 +100,7 @@ export const adminApi = {
   orders: (token) => apiRequest('admin/orders/', { token }),
   updateOrder: (token, orderId, changes) => apiRequest(`admin/orders/${orderId}/`, { method: 'PATCH', token, body: changes }),
   payments: (token) => apiRequest('admin/payments/', { token }),
-  approveCashPayment: (token, paymentId) => apiRequest(`admin/payments/${paymentId}/approve-cash/`, { method: 'POST', token }),
+  approveManualPayment: (token, paymentId) => apiRequest(`admin/payments/${paymentId}/approve-manual/`, { method: 'POST', token }),
   invoice: (token, orderId) => ordersApi.invoice(token, orderId),
 }
 
@@ -110,7 +108,7 @@ export function normalizeImageUrl(value) {
   if (!value) return ''
   if (/^(data:|blob:)/i.test(value)) return value
   if (/^https?:/i.test(value)) {
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV && API_BASE_URL.startsWith('/')) {
       try {
         const imageUrl = new URL(value)
         if (imageUrl.pathname.startsWith('/media/')) return `${imageUrl.pathname}${imageUrl.search}${imageUrl.hash}`
