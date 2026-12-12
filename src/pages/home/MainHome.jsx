@@ -42,11 +42,19 @@ const paymentMethods = [
   { value: 'emola', label: 'e-Mola', detail: 'Checkout seguro PaySuite' },
   { value: 'credit_card', label: 'Cartão bancário', detail: 'Visa ou Mastercard via PaySuite' },
   { value: 'visa', label: 'Cartão Visa', detail: 'Checkout seguro Stripe', icon: '/payment-methods/visa.svg' },
+  { value: 'stripe', label: 'Pagamento internacional', detail: 'Moeda local e métodos compatíveis pela Stripe' },
   { value: 'mbway', label: 'MB WAY', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/mb-way.svg', testOnly: true },
   { value: 'paypal', label: 'PayPal', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/paypal.svg', testOnly: true },
   { value: 'apple_pay', label: 'Apple Pay', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/apple-pay.svg', testOnly: true },
   { value: 'cash', label: 'Dinheiro físico', detail: 'Aprovação manual pelo administrador' },
 ]
+
+const stripePaymentMethods = ['visa', 'stripe']
+const paymentActionLabels = {
+  cash: 'Registar pagamento em dinheiro',
+  bank_transfer: 'Criar encomenda e ver dados bancários',
+  stripe: 'Continuar para a Stripe',
+}
 
 function readStripeReturn() {
   const { searchParams } = new URL(window.location.href)
@@ -58,8 +66,8 @@ function readStripeReturn() {
 function stripePaymentMessage(payment, result) {
   if (payment.status === 'confirmed') return `Pagamento da encomenda ${payment.order_number} confirmado. A factura está disponível no histórico da tua conta.`
   if (payment.status === 'test_paid') return `Pagamento de teste da encomenda ${payment.order_number} concluído. Nenhum valor foi cobrado.`
-  if (payment.status === 'failed') return `Pagamento da encomenda ${payment.order_number} encerrado. Podes voltar a pagar ou alterar os artigos no saco.`
-  if (result === 'cancel') return 'Voltaste do checkout Stripe. Podes retomar o pagamento ou cancelar a sessão.'
+  if (payment.status === 'failed') return `${payment.failure_reason || 'A sessão de pagamento Stripe foi encerrada.'} Podes voltar a pagar ou alterar os artigos no saco.`
+  if (result === 'cancel' && payment.checkout_url) return 'Voltaste do checkout Stripe. Podes retomar o pagamento ou cancelar a sessão.'
   return 'A encomenda aguarda a confirmação da Stripe. Podes atualizar o estado ou consultar o histórico da tua conta.'
 }
 
@@ -179,12 +187,17 @@ function MainHome({ session, onSession, onLogout }) {
   const cartBusy = isPaying || isUpdatingCart || cartLoading
   const availablePaymentMethods = paymentMethods.filter(({ value }) => {
     if (!paymentConfig?.methods?.includes(value)) return false
-    if (value === 'visa') return paymentConfig.stripe_enabled
+    if (stripePaymentMethods.includes(value)) return paymentConfig.stripe_enabled
     if (['mpesa', 'emola', 'credit_card'].includes(value)) return paymentConfig.paysuite_enabled
     return true
   })
   const selectedMethod = availablePaymentMethods.find(({ value }) => value === preferredPaymentMethod) || availablePaymentMethods[0]
   const selectedPaymentMethod = selectedMethod?.value
+  const isStripePayment = stripePaymentMethods.includes(selectedPaymentMethod)
+  const paymentActionLabel = selectedMethod?.testOnly
+    ? 'Simular pagamento de teste'
+    : paymentActionLabels[selectedPaymentMethod] ?? `Pagar ${formatMzn(cartTotal)}`
+  const paymentTotalLabel = selectedPaymentMethod === 'stripe' ? 'Total da encomenda em MZN' : 'Total a pagar'
 
   const refreshCart = async () => {
     const cart = await cartApi.current(customerToken)
@@ -262,6 +275,13 @@ function MainHome({ session, onSession, onLogout }) {
     setIsPaying(true)
     try {
       const order = await ordersApi.checkout(session.token, selectedPaymentMethod)
+      const stripePayment = order.payments.find((payment) => payment.provider === 'stripe')
+      if (stripePayment && !order.checkout_url) {
+        setOrderMessage(stripePaymentMessage({ ...stripePayment, order_number: order.order_number }))
+        setCheckoutStep('cart')
+        await refreshCart()
+        return
+      }
       if (selectedPaymentMethod === 'cash') {
         setOrderMessage(`Encomenda ${order.order_number} criada. Entrega o dinheiro físico e aguarda a aprovação do administrador para imprimir a factura.`)
         setCheckoutStep('cart')
@@ -282,11 +302,11 @@ function MainHome({ session, onSession, onLogout }) {
         return
       }
       if (!order.checkout_url) throw new Error('O provedor não devolveu um endereço de pagamento válido.')
-      if (selectedPaymentMethod === 'visa') {
+      if (isStripePayment) {
         setServerCart((cart) => cart && {
           ...cart,
           stripe_checkout: {
-            order_id: order.id, order_number: order.order_number, checkout_url: order.checkout_url, amount: order.total,
+            order_id: order.id, order_number: order.order_number, amount: order.total,
           },
         })
         setCheckoutStep('cart')
@@ -304,7 +324,13 @@ function MainHome({ session, onSession, onLogout }) {
     setIsPaying(true)
     setCartError('')
     try {
-      const payment = await ordersApi.stripePayment(customerToken, pendingStripeCheckout.order_id, action)
+      const resume = action === 'resume'
+      const payment = await ordersApi.stripePayment(customerToken, pendingStripeCheckout.order_id, resume ? 'refresh' : action)
+      if (resume && payment.status === 'pending' && payment.checkout_url) {
+        setOrderMessage('')
+        window.location.assign(payment.checkout_url)
+        return
+      }
       setOrderMessage(stripePaymentMessage(payment))
       await refreshCart()
     } catch (error) {
@@ -532,13 +558,14 @@ function MainHome({ session, onSession, onLogout }) {
                   )}
                   {!paymentConfig && !cartError && <p className="cart-payment-note" role="status">A carregar métodos de pagamento…</p>}
                   {selectedPaymentMethod === 'visa' && <p className="cart-payment-note">Introduz os dados do cartão na página segura da Stripe.</p>}
-                  {selectedPaymentMethod === 'visa' && paymentConfig.stripe_test_mode && <p className="cart-payment-note">Modo de teste Stripe. Usa um cartão de teste.</p>}
+                  {selectedPaymentMethod === 'stripe' && <p className="cart-payment-note">A Stripe mostra o total na moeda disponível antes de pagares. A taxa de câmbio pode incluir uma comissão, e o teu banco pode aplicar taxas próprias.</p>}
+                  {isStripePayment && paymentConfig.stripe_test_mode && <p className="cart-payment-note">Modo de teste Stripe. Nenhuma cobrança real.</p>}
                   {selectedPaymentMethod === 'cash' && <p className="cart-payment-note">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
                   {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-note">Transfere {formatMzn(cartTotal)} para a conta <strong>{paymentConfig.bank_transfer_account}</strong>. Usa o número da encomenda como referência.</p>}
                 </section>
               ) : (
                 <>
-                  {pendingStripeCheckout && <p className="cart-feedback cart-pending" role="status">Pagamento Stripe em aberto. Encerra a sessão para editar o saco.</p>}
+                  {pendingStripeCheckout && <p className="cart-feedback cart-pending" role="status">Pagamento Stripe pendente.</p>}
                   <div className="cart-item-list">
                     {cartItems.map((item) => (
                       <article className="cart-item" key={item.id}>
@@ -564,19 +591,19 @@ function MainHome({ session, onSession, onLogout }) {
             {!cartLoading && hasCartContent && (
               <footer className="cart-summary">
                 <div className="cart-total">
-                  <span>{pendingStripeCheckout ? `Encomenda ${pendingStripeCheckout.order_number}` : choosingPayment ? 'Total a pagar' : 'Subtotal'}</span>
+                  <span>{pendingStripeCheckout ? `Encomenda ${pendingStripeCheckout.order_number}` : choosingPayment ? paymentTotalLabel : 'Subtotal'}</span>
                   <strong>{formatMzn(pendingStripeCheckout?.amount ?? cartTotal)}</strong>
                 </div>
                 {pendingStripeCheckout ? (
                   <>
-                    <button className="cart-primary" type="button" disabled={isPaying} onClick={() => window.location.assign(pendingStripeCheckout.checkout_url)}>Retomar pagamento Stripe</button>
+                    <button className="cart-primary" type="button" disabled={isPaying} onClick={() => updateStripePayment('resume')}>Retomar pagamento Stripe</button>
                     <div className="cart-stripe-actions">
                       <button className="text-link" type="button" disabled={isPaying} onClick={() => updateStripePayment('refresh')}>Atualizar estado</button>
                       <button className="text-link" type="button" disabled={isPaying} onClick={() => updateStripePayment('cancel')}>Cancelar sessão</button>
                     </div>
                   </>
                 ) : choosingPayment ? (
-                  <button className="cart-primary" type="button" onClick={handlePayment} disabled={cartBusy || !selectedMethod}>{isPaying ? 'A preparar pagamento…' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : selectedPaymentMethod === 'bank_transfer' ? 'Criar encomenda e ver dados bancários' : selectedMethod?.testOnly ? 'Simular pagamento de teste' : `Pagar ${formatMzn(cartTotal)}`}</button>
+                  <button className="cart-primary" type="button" onClick={handlePayment} disabled={cartBusy || !selectedMethod}>{isPaying ? 'A preparar pagamento…' : paymentActionLabel}</button>
                 ) : (
                   <button className="cart-primary" type="button" onClick={handleCheckout} disabled={cartBusy}>{isCustomer ? 'Pagar' : 'Entrar para pagar'}</button>
                 )}
