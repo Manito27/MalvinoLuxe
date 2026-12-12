@@ -5,12 +5,8 @@ import { cartApi, catalogApi, listResults, normalizeImageUrl, ordersApi, payment
 import { formatMzn } from '../../utils/currency.js'
 import './MainHome.css'
 
-const fallbackProducts = [
-  { name: 'Blazer de linho', category: 'Alfaiataria', price: 89, label: 'Mais vendido', image: 'https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=900&q=85', alt: 'Blazer masculino em tom neutro', tone: 'stone' },
-  { name: 'Calças de corte clássico', category: 'Essenciais', price: 64, label: '', image: 'https://images.unsplash.com/photo-1624378439575-d8705ad7ae80?auto=format&fit=crop&w=900&q=85', alt: 'Calças clássicas de corte moderno', tone: 'navy' },
-  { name: 'Colete de lã texturada', category: 'Alfaiataria', price: 72, label: 'Novo', image: 'https://images.unsplash.com/photo-1593032465175-481ac7f401a0?auto=format&fit=crop&w=900&q=85', alt: 'Visual masculino elegante em tons terrosos', tone: 'brown' },
-  { name: 'Camisa Oxford', category: 'Essenciais', price: 48, label: '', image: 'https://images.unsplash.com/photo-1603252109303-2751441dd157?auto=format&fit=crop&w=900&q=85', alt: 'Camisa masculina de algodão', tone: 'white' },
-]
+const copyrightYear = new Date().getFullYear()
+const productTones = { stone: 'Pedra', navy: 'Azul-marinho', brown: 'Castanho', white: 'Branco' }
 
 function normalizeProduct(product) {
   const labels = { best_seller: 'Mais vendido', new: 'Novo' }
@@ -21,7 +17,6 @@ function normalizeProduct(product) {
     image: normalizeImageUrl(product.image || product.image_url),
     alt: product.alt || product.name,
     label: labels[product.label] || product.label || '',
-    tone: product.tone || 'stone',
   }
 }
 
@@ -46,12 +41,27 @@ const paymentMethods = [
   { value: 'mpesa', label: 'M-Pesa', detail: 'Checkout seguro PaySuite' },
   { value: 'emola', label: 'e-Mola', detail: 'Checkout seguro PaySuite' },
   { value: 'credit_card', label: 'Cartão bancário', detail: 'Visa ou Mastercard via PaySuite' },
-  { value: 'visa', label: 'Cartão Visa', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/visa.svg', testOnly: true },
+  { value: 'visa', label: 'Cartão Visa', detail: 'Checkout seguro Stripe', icon: '/payment-methods/visa.svg' },
   { value: 'mbway', label: 'MB WAY', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/mb-way.svg', testOnly: true },
   { value: 'paypal', label: 'PayPal', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/paypal.svg', testOnly: true },
   { value: 'apple_pay', label: 'Apple Pay', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/apple-pay.svg', testOnly: true },
   { value: 'cash', label: 'Dinheiro físico', detail: 'Aprovação manual pelo administrador' },
 ]
+
+function readStripeReturn() {
+  const { searchParams } = new URL(window.location.href)
+  const result = searchParams.get('stripe_checkout')
+  const orderId = searchParams.get('order_id')
+  return ['success', 'cancel'].includes(result) && /^[1-9]\d{0,18}$/.test(orderId || '') ? { result, orderId } : null
+}
+
+function stripePaymentMessage(payment, result) {
+  if (payment.status === 'confirmed') return `Pagamento da encomenda ${payment.order_number} confirmado. A factura está disponível no histórico da tua conta.`
+  if (payment.status === 'test_paid') return `Pagamento de teste da encomenda ${payment.order_number} concluído. Nenhum valor foi cobrado.`
+  if (payment.status === 'failed') return `Pagamento da encomenda ${payment.order_number} encerrado. Podes voltar a pagar ou alterar os artigos no saco.`
+  if (result === 'cancel') return 'Voltaste do checkout Stripe. Podes retomar o pagamento ou cancelar a sessão.'
+  return 'A encomenda aguarda a confirmação da Stripe. Podes atualizar o estado ou consultar o histórico da tua conta.'
+}
 
 function SocialIcon({ name }) {
   const props = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
@@ -61,25 +71,31 @@ function SocialIcon({ name }) {
 }
 
 function MainHome({ session, onSession, onLogout }) {
-  const [products, setProducts] = useState(fallbackProducts)
+  const customerToken = session?.account?.role === 'customer' ? session.token : null
+  const isCustomer = Boolean(customerToken)
+  const [products, setProducts] = useState([])
+  const [catalogLoading, setCatalogLoading] = useState(true)
+  const [catalogRevision, setCatalogRevision] = useState(0)
   const [catalogError, setCatalogError] = useState('')
   const [guestCart, setGuestCart] = useState([])
   const [serverCart, setServerCart] = useState(null)
   const [cartError, setCartError] = useState('')
-  const [cartOpen, setCartOpen] = useState(false)
+  const [stripeReturn] = useState(readStripeReturn)
+  const [cartOpen, setCartOpen] = useState(Boolean(stripeReturn && isCustomer))
   const [checkoutStep, setCheckoutStep] = useState('cart')
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('mpesa')
-  const [paymentConfig, setPaymentConfig] = useState({ paysuite_enabled: false, bank_transfer_account: '5354567361084907' })
+  const [preferredPaymentMethod, setPreferredPaymentMethod] = useState('mpesa')
+  const [paymentConfig, setPaymentConfig] = useState(null)
   const [isPaying, setIsPaying] = useState(false)
+  const [isUpdatingCart, setIsUpdatingCart] = useState(false)
+  const [guestTransferError, setGuestTransferError] = useState('')
   const [orderMessage, setOrderMessage] = useState('')
-  const [accountOpen, setAccountOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(Boolean(stripeReturn && !isCustomer))
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [categoryFilter, setCategoryFilter] = useState('Todas')
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState(null)
-  const isCustomer = Boolean(session?.token && session.account?.role === 'customer')
 
   useEffect(() => {
     let active = true
@@ -92,20 +108,37 @@ function MainHome({ session, onSession, onLogout }) {
         }
       })
       .catch((error) => { if (active) setCatalogError(error.message) })
+      .finally(() => { if (active) setCatalogLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [catalogRevision])
 
   useEffect(() => {
-    if (!isCustomer) {
-      setServerCart(null)
-      return undefined
-    }
+    if (!customerToken) return undefined
     let active = true
-    cartApi.current(session.token)
-      .then((cart) => { if (active) { setServerCart(cart); setCartError('') } })
-      .catch((error) => { if (active) setCartError(error.message) })
+    const loadCart = async () => {
+      let returnError = ''
+      if (stripeReturn && readStripeReturn()) {
+        try {
+          const payment = await ordersApi.stripePayment(customerToken, stripeReturn.orderId)
+          if (!active) return
+          setOrderMessage(stripePaymentMessage(payment, stripeReturn.result))
+          const url = new URL(window.location.href)
+          url.searchParams.delete('stripe_checkout')
+          url.searchParams.delete('order_id')
+          window.history.replaceState(window.history.state, '', url)
+        } catch (error) { returnError = error.message }
+      }
+      try {
+        const cart = await cartApi.current(customerToken)
+        if (active) {
+          setServerCart(cart)
+          setCartError(returnError)
+        }
+      } catch (error) { if (active) setCartError(error.message) }
+    }
+    loadCart()
     return () => { active = false }
-  }, [isCustomer, session?.token])
+  }, [customerToken, stripeReturn])
 
   useEffect(() => {
     if (checkoutStep !== 'payment') return undefined
@@ -114,7 +147,6 @@ function MainHome({ session, onSession, onLogout }) {
       .then((options) => {
         if (!active) return
         setPaymentConfig(options)
-        if (!options.paysuite_enabled) setSelectedPaymentMethod('bank_transfer')
       })
       .catch((error) => { if (active) setCartError(error.message) })
     return () => { active = false }
@@ -140,36 +172,56 @@ function MainHome({ session, onSession, onLogout }) {
     : guestCart
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = isCustomer ? Number(serverCart?.subtotal || 0) : cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
-  const standardPaymentMethods = paymentConfig.paysuite_enabled
-    ? paymentMethods.filter((method) => !method.testOnly)
-    : paymentMethods.filter((method) => !method.testOnly && ['bank_transfer', 'cash'].includes(method.value))
-  const availablePaymentMethods = paymentConfig.test_methods_enabled
-    ? [...standardPaymentMethods, ...paymentMethods.filter((method) => method.testOnly)]
-    : standardPaymentMethods
+  const pendingStripeCheckout = isCustomer ? serverCart?.stripe_checkout : null
+  const choosingPayment = checkoutStep === 'payment' && !pendingStripeCheckout
+  const hasCartContent = cartItems.length > 0 || Boolean(pendingStripeCheckout)
+  const cartLoading = isCustomer && !serverCart && !cartError
+  const cartBusy = isPaying || isUpdatingCart || cartLoading
+  const availablePaymentMethods = paymentMethods.filter(({ value }) => {
+    if (!paymentConfig?.methods?.includes(value)) return false
+    if (value === 'visa') return paymentConfig.stripe_enabled
+    if (['mpesa', 'emola', 'credit_card'].includes(value)) return paymentConfig.paysuite_enabled
+    return true
+  })
+  const selectedMethod = availablePaymentMethods.find(({ value }) => value === preferredPaymentMethod) || availablePaymentMethods[0]
+  const selectedPaymentMethod = selectedMethod?.value
 
   const refreshCart = async () => {
-    const cart = await cartApi.current(session.token)
+    const cart = await cartApi.current(customerToken)
     setServerCart(cart)
     return cart
+  }
+
+  const mutateCart = async (operation) => {
+    if (cartBusy) return
+    setIsUpdatingCart(true)
+    setCartError('')
+    try {
+      await operation?.()
+      await refreshCart()
+    } catch (error) {
+      setCartError(error.message)
+    } finally {
+      setIsUpdatingCart(false)
+    }
+  }
+
+  const openCart = async () => {
+    setCartOpen(true)
+    if (isCustomer && !cartBusy) await mutateCart()
   }
 
   const addToCart = async (product) => {
     setCartError('')
     setCheckoutStep('cart')
-    if (isCustomer && product.id) {
-      try {
-        await cartApi.add(session.token, product.id)
-        await refreshCart()
-      } catch (error) { setCartError(error.message) }
-      return
-    }
+    if (!product.id || !product.stock || pendingStripeCheckout || cartBusy) return
     if (isCustomer) {
-      setCartError('Este artigo de demonstração ainda não está disponível no backend.')
+      await mutateCart(() => cartApi.add(customerToken, product.id))
       return
     }
     setGuestCart((items) => {
-      const existingItem = items.find((item) => item.name === product.name)
-      if (existingItem) return items.map((item) => item.name === product.name ? { ...item, quantity: item.quantity + 1 } : item)
+      const existingItem = items.find((item) => item.id === product.id)
+      if (existingItem) return items.map((item) => item.id === product.id ? { ...item, quantity: Math.min(item.quantity + 1, product.stock) } : item)
       return [...items, { ...product, quantity: 1 }]
     })
   }
@@ -184,14 +236,12 @@ function MainHome({ session, onSession, onLogout }) {
   const changeQuantity = async (item, quantity) => {
     setCheckoutStep('cart')
     if (isCustomer) {
-      try {
-        if (quantity < 1) await cartApi.remove(session.token, item.cartItemId)
-        else await cartApi.update(session.token, item.cartItemId, quantity)
-        await refreshCart()
-      } catch (error) { setCartError(error.message) }
+      await mutateCart(() => quantity < 1
+        ? cartApi.remove(customerToken, item.cartItemId)
+        : cartApi.update(customerToken, item.cartItemId, quantity))
       return
     }
-    setGuestCart((items) => items.flatMap((entry) => entry.name !== item.name ? [entry] : quantity > 0 ? [{ ...entry, quantity }] : []))
+    setGuestCart((items) => items.flatMap((entry) => entry.id !== item.id ? [entry] : quantity > 0 ? [{ ...entry, quantity }] : []))
   }
 
   const handleCheckout = () => {
@@ -201,10 +251,12 @@ function MainHome({ session, onSession, onLogout }) {
       return
     }
     setCartError('')
+    setPaymentConfig(null)
     setCheckoutStep('payment')
   }
 
   const handlePayment = async () => {
+    if (!selectedPaymentMethod || cartBusy) return
     setCartError('')
     setOrderMessage('')
     setIsPaying(true)
@@ -212,26 +264,48 @@ function MainHome({ session, onSession, onLogout }) {
       const order = await ordersApi.checkout(session.token, selectedPaymentMethod)
       if (selectedPaymentMethod === 'cash') {
         setOrderMessage(`Encomenda ${order.order_number} criada. Entrega o dinheiro físico e aguarda a aprovação do administrador para imprimir a factura.`)
-        await refreshCart()
         setCheckoutStep('cart')
+        await refreshCart()
         return
       }
       if (selectedPaymentMethod === 'bank_transfer') {
-        const account = paymentConfig.bank_transfer_account || '5354567361084907'
+        const account = paymentConfig.bank_transfer_account
         setOrderMessage(`Encomenda ${order.order_number} criada. Transfere ${formatMzn(order.total)} para a conta ${account}, indicando ${order.order_number} como referência. Aguarda a confirmação do administrador para imprimir a factura.`)
-        await refreshCart()
         setCheckoutStep('cart')
+        await refreshCart()
         return
       }
-      const selectedMethod = paymentMethods.find((method) => method.value === selectedPaymentMethod)
       if (selectedMethod?.testOnly) {
         setOrderMessage(`Encomenda ${order.order_number} simulada com ${selectedMethod.label}. Nenhum pagamento real foi processado; a API deste método ainda não está integrada.`)
-        await refreshCart()
         setCheckoutStep('cart')
+        await refreshCart()
         return
       }
-      if (!order.checkout_url) throw new Error('O PaySuite não devolveu um endereço de pagamento válido.')
+      if (!order.checkout_url) throw new Error('O provedor não devolveu um endereço de pagamento válido.')
+      if (selectedPaymentMethod === 'visa') {
+        setServerCart((cart) => cart && {
+          ...cart,
+          stripe_checkout: {
+            order_id: order.id, order_number: order.order_number, checkout_url: order.checkout_url, amount: order.total,
+          },
+        })
+        setCheckoutStep('cart')
+      }
       window.location.assign(order.checkout_url)
+    } catch (error) {
+      setCartError(error.message)
+    } finally {
+      setIsPaying(false)
+    }
+  }
+
+  const updateStripePayment = async (action) => {
+    if (cartBusy) return
+    setIsPaying(true)
+    setCartError('')
+    try {
+      const payment = await ordersApi.stripePayment(customerToken, pendingStripeCheckout.order_id, action)
+      setOrderMessage(stripePaymentMessage(payment))
       await refreshCart()
     } catch (error) {
       setCartError(error.message)
@@ -240,16 +314,34 @@ function MainHome({ session, onSession, onLogout }) {
     }
   }
 
-  const handleAuthSuccess = async (nextSession) => {
-    if (nextSession.account.role === 'customer' && guestCart.length > 0) {
+  const transferGuestCart = async (token) => {
+    setGuestTransferError('')
+    for (const item of guestCart) {
       try {
-        for (const item of guestCart) {
-          if (item.id) await cartApi.add(nextSession.token, item.id, item.quantity)
-        }
-        setGuestCart([])
-      } catch (error) { setCartError(error.message) }
+        await cartApi.add(token, item.id, item.quantity)
+        setGuestCart((items) => items.filter((entry) => entry.id !== item.id))
+      } catch (error) {
+        setGuestTransferError(`${item.name}: ${error.message}`)
+        break
+      }
     }
+  }
+
+  const handleAuthSuccess = async (nextSession) => {
+    if (nextSession.token !== customerToken) setServerCart(null)
+    if (guestCart.length > 0) await transferGuestCart(nextSession.token)
+    if (guestCart.length > 0 || readStripeReturn()) setCartOpen(true)
     onSession(nextSession)
+  }
+
+  const handleLogout = async () => {
+    setAccountOpen(false)
+    await onLogout()
+    setServerCart(null)
+    setOrderMessage('')
+    setCartError('')
+    setGuestTransferError('')
+    setCheckoutStep('cart')
   }
 
   return (
@@ -260,10 +352,10 @@ function MainHome({ session, onSession, onLogout }) {
       </div>
 
       <header className="site-header">
-        <button className="icon-button menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={mobileMenuOpen} onClick={() => { setMobileMenuOpen((open) => !open); setCategoryMenuOpen(false) }}>
+        <button className="icon-button menu-toggle" type="button" aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={mobileMenuOpen} aria-controls="store-navigation" onClick={() => { setMobileMenuOpen((open) => !open); setCategoryMenuOpen(false) }}>
           <Icon name={mobileMenuOpen ? 'close' : 'menu'} />
         </button>
-        <nav className={`primary-nav${mobileMenuOpen ? ' is-open' : ''}`} aria-label="Navegação principal">
+        <nav className={`primary-nav${mobileMenuOpen ? ' is-open' : ''}`} id="store-navigation" aria-label="Navegação principal">
           <a href="#inicio" onClick={() => setMobileMenuOpen(false)}>Início</a>
           <a href="#colecao" onClick={() => setMobileMenuOpen(false)}>Coleção</a>
           <div className="nav-category">
@@ -280,7 +372,7 @@ function MainHome({ session, onSession, onLogout }) {
         <div className="header-actions">
           <button className={`icon-button search-toggle${searchOpen ? ' is-active' : ''}`} type="button" aria-label={searchOpen ? 'Fechar pesquisa' : 'Pesquisar produtos'} aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}><Icon name="search" /></button>
           <button className="icon-button account-link" type="button" aria-label={session?.account ? `Conta de ${session.account.name}` : 'Iniciar sessão ou registar'} onClick={() => setAccountOpen(true)}><Icon name="user" /></button>
-          <button className="icon-button cart-button" type="button" aria-label={`Saco de compras, ${cartCount} artigos`} aria-expanded={cartOpen} onClick={() => setCartOpen(true)}><Icon name="bag" /><span className="cart-count">{cartCount}</span></button>
+          <button className="icon-button cart-button" type="button" aria-label={`Saco de compras, ${cartCount} artigos`} aria-expanded={cartOpen} onClick={openCart}><Icon name="bag" />{cartCount > 0 && <span className="cart-count" aria-hidden="true">{cartCount}</span>}</button>
         </div>
       </header>
 
@@ -299,7 +391,6 @@ function MainHome({ session, onSession, onLogout }) {
             <h1 id="hero-title">O essencial<br />bem vestido.</h1>
             <p className="hero-description">Peças intemporais, pensadas para acompanhar o teu ritmo e marcar presença em qualquer ocasião.</p>
             <a className="button button-dark" href="#colecao">Explorar coleção <Icon name="arrow" size={16} /></a>
-            <div className="hero-note"><span>01</span><span>Estilo que permanece</span></div>
           </div>
           <div className="hero-image-wrap">
             <img className="hero-image" src={heroImage} alt="Campanha Malvino Atelier com modelos vestidos para uma ocasião elegante" />
@@ -310,45 +401,45 @@ function MainHome({ session, onSession, onLogout }) {
         <section className="collection-section" id="colecao" aria-labelledby="collection-title">
           <div className="section-heading">
             <div><p className="eyebrow">Escolhas Malvino Luxe</p><h2 id="collection-title">Peças para ficar.</h2></div>
-            <a className="text-link" href="#colecao">Ver toda a coleção <Icon name="arrow" size={15} /></a>
+            {(categoryFilter !== 'Todas' || searchTerm.trim()) && <button className="text-link" type="button" onClick={() => { setCategoryFilter('Todas'); setSearchTerm('') }}>Limpar filtros</button>}
           </div>
-          {catalogError && <p className="empty-search" role="status">Não foi possível actualizar o catálogo: {catalogError}</p>}
+          {catalogLoading && <p className="empty-search" role="status">A carregar o catálogo…</p>}
+          {catalogError && <div className="empty-search"><p role="alert">{catalogError}</p><button className="text-link" type="button" onClick={() => { setCatalogLoading(true); setCatalogError(''); setCatalogRevision((revision) => revision + 1) }}>Tentar novamente</button></div>}
           <div className="collection-filters" role="group" aria-label="Filtrar artigos por categoria">
             <button className={categoryFilter === 'Todas' ? 'is-active' : ''} type="button" aria-pressed={categoryFilter === 'Todas'} onClick={() => setCategoryFilter('Todas')}>Todas</button>
             {productCategories.map((category) => <button className={categoryFilter === category ? 'is-active' : ''} type="button" aria-pressed={categoryFilter === category} key={category} onClick={() => setCategoryFilter(category)}>{category}</button>)}
           </div>
           {visibleProducts.length > 0 ? (
             <div className="product-grid">
-              {visibleProducts.map((product, index) => (
+              {visibleProducts.map((product) => (
                 <article
                   className="product-card"
-                  key={product.name}
+                  key={product.id}
                   role="button"
                   tabIndex="0"
                   aria-label={`Ver detalhes de ${product.name}`}
                   onClick={() => setSelectedProduct(product)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                       event.preventDefault()
                       setSelectedProduct(product)
                     }
                   }}
                 >
                   <div className="product-image-wrap">
-                    <img src={product.image} alt={product.alt} loading="lazy" />
+                    {product.image && <img src={product.image} alt={product.alt} loading="lazy" />}
                     {product.label && <span className="product-label">{product.label}</span>}
-                    <button className="quick-add" type="button" onClick={(event) => { event.stopPropagation(); addToCart(product) }} aria-label={`Adicionar ${product.name} ao saco`}><span>Adicionar</span><span aria-hidden="true">+</span></button>
-                    <span className="product-index">0{index + 1}</span>
+                    <button className="quick-add" type="button" disabled={!product.stock || cartBusy || Boolean(pendingStripeCheckout)} onClick={(event) => { event.stopPropagation(); setCartOpen(true); addToCart(product) }} aria-label={`Adicionar ${product.name} ao saco`}><span>{product.stock ? 'Adicionar' : 'Sem stock'}</span><span aria-hidden="true">+</span></button>
                   </div>
                   <div className="product-info">
                     <div><p className="product-category">{product.category}</p><h3>{product.name}</h3></div>
                     <p className="product-price">{formatMzn(product.price)}</p>
                   </div>
-                  <div className="product-tone"><span className={`tone-dot tone-${product.tone}`} /><span>Cor selecionada</span></div>
+                  {productTones[product.tone] && <div className="product-tone"><span className={`tone-dot tone-${product.tone}`} aria-hidden="true" /><span>{productTones[product.tone]}</span></div>}
                 </article>
               ))}
             </div>
-          ) : <p className="empty-search">{categoryFilter !== 'Todas' ? 'Ainda nao ha artigos na categoria ' + categoryFilter + '.' : searchTerm ? 'Nao encontramos artigos para "' + searchTerm + '". Experimenta outra pesquisa.' : 'Ainda nao ha artigos no catalogo.'}</p>}
+          ) : !catalogLoading && !catalogError && <p className="empty-search">{categoryFilter !== 'Todas' ? 'Ainda não há artigos na categoria ' + categoryFilter + '.' : searchTerm ? 'Não encontramos artigos para "' + searchTerm + '". Experimenta outra pesquisa.' : 'Ainda não há artigos no catálogo.'}</p>}
         </section>
 
         <section className="brand-note" id="sobre">
@@ -371,15 +462,15 @@ function MainHome({ session, onSession, onLogout }) {
           <div className="footer-column"><h2>Contactos</h2><p>Para apoio, dúvidas sobre artigos e encomendas, fala connosco pelas redes sociais.</p><a href="#redes-sociais">Instagram, Facebook e TikTok</a></div>
           <div className="footer-column"><h2>Informações</h2><p>Moda, calçado e acessórios.</p><p>Preços apresentados em Meticais (MZN).</p><p>Moçambique</p></div>
         </div>
-        <div className="footer-bottom"><span>© {new Date().getFullYear()} Malvino Luxe</span><span>Elegância para todos os dias</span></div>
+        <div className="footer-bottom"><span>© {copyrightYear} Malvino Luxe</span><span>Elegância para todos os dias</span></div>
       </footer>
 
       {selectedProduct && (
         <div className="product-details-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedProduct(null) }}>
-          <section className="product-details-modal" role="dialog" aria-modal="true" aria-labelledby="product-details-title">
-            <button className="product-details-close" type="button" onClick={() => setSelectedProduct(null)} aria-label="Fechar detalhes">×</button>
+          <section className="product-details-modal" role="dialog" aria-modal="true" aria-labelledby="product-details-title" onKeyDown={(event) => { if (event.key === 'Escape') setSelectedProduct(null) }}>
+            <button className="product-details-close" type="button" autoFocus onClick={() => setSelectedProduct(null)} aria-label="Fechar detalhes">×</button>
             <div className="product-details-content">
-              <div className="product-details-image-wrap"><img src={selectedProduct.image} alt={selectedProduct.alt} /></div>
+              <div className="product-details-image-wrap">{selectedProduct.image && <img src={selectedProduct.image} alt={selectedProduct.alt} />}</div>
               <div className="product-details-copy">
                 <p className="eyebrow">{selectedProduct.category}</p>
                 <h2 id="product-details-title">{selectedProduct.name}</h2>
@@ -387,10 +478,10 @@ function MainHome({ session, onSession, onLogout }) {
                 <p className="product-details-price">{formatMzn(selectedProduct.price)}</p>
                 {selectedProduct.description && <p className="product-details-description">{selectedProduct.description}</p>}
                 <dl className="product-details-meta">
-                  <div><dt>Cor</dt><dd><span className={`tone-dot tone-${selectedProduct.tone}`} />Cor selecionada</dd></div>
+                  {productTones[selectedProduct.tone] && <div><dt>Cor</dt><dd><span className={`tone-dot tone-${selectedProduct.tone}`} aria-hidden="true" />{productTones[selectedProduct.tone]}</dd></div>}
                   {selectedProduct.stock !== undefined && <div><dt>Disponibilidade</dt><dd>{selectedProduct.stock > 0 ? `${selectedProduct.stock} em stock` : 'Sem stock'}</dd></div>}
                 </dl>
-                <button className="product-details-add" type="button" onClick={addSelectedProductToCart}>Adicionar ao saco <span aria-hidden="true">+</span></button>
+                <button className="product-details-add" type="button" disabled={!selectedProduct.stock || cartBusy || Boolean(pendingStripeCheckout)} onClick={addSelectedProductToCart}>{selectedProduct.stock ? 'Adicionar ao saco' : 'Sem stock'} <span aria-hidden="true">+</span></button>
               </div>
             </div>
           </section>
@@ -399,54 +490,97 @@ function MainHome({ session, onSession, onLogout }) {
 
       {cartOpen && (
         <div className="cart-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setCartOpen(false) }}>
-          <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title">
-            <div className="cart-heading"><div><p className="eyebrow">A tua seleção</p><h2 id="cart-title">Saco de compras <span>({cartCount})</span></h2></div><button type="button" onClick={() => setCartOpen(false)} aria-label="Fechar saco">×</button></div>
-            {cartItems.length === 0 ? (
-              <div className="cart-empty"><Icon name="bag" size={28} /><p>O teu saco está vazio.</p>{orderMessage && <p className="cart-success" role="status">{orderMessage}</p>}{cartError && <p className="cart-error" role="alert">{cartError}</p>}<button className="cart-continue" type="button" onClick={() => setCartOpen(false)}>Descobrir a coleção</button></div>
-            ) : (
-              <>
-                <div className="cart-item-list">
-                  {cartItems.map((item) => (
-                    <article className="cart-item" key={item.name}>
-                      <img src={item.image} alt={item.alt} />
-                      <div className="cart-item-copy"><p className="product-category">{item.category}</p><h3>{item.name}</h3><p>{formatMzn(item.price)}</p>
-                      <div className="cart-quantity"><button type="button" aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity - 1)}>−</button><span>{item.quantity}</span><button type="button" aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity + 1)}>+</button><button className="cart-remove" type="button" onClick={() => changeQuantity(item, 0)}>Remover</button></div>
-                      </div>
-                    </article>
-                  ))}
+          <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-title" onKeyDown={(event) => { if (event.key === 'Escape') setCartOpen(false) }}>
+            <header className="cart-heading">
+              <h2 id="cart-title">Saco de compras {cartCount > 0 && <span>{cartCount}</span>}</h2>
+              <button type="button" autoFocus onClick={() => setCartOpen(false)} aria-label="Fechar saco">×</button>
+            </header>
+
+            <div className="cart-drawer-body" key={choosingPayment ? 'payment' : 'cart'}>
+              {orderMessage && <p className="cart-feedback cart-success" role="status">{orderMessage}</p>}
+              {cartError && <p className="cart-feedback cart-error" role="alert">{cartError}</p>}
+              {isCustomer && guestCart.length > 0 && (
+                <div className="cart-transfer">
+                  {guestTransferError && <p className="cart-feedback cart-error" role="alert">{guestTransferError}</p>}
+                  <button className="text-link" type="button" disabled={cartBusy || Boolean(pendingStripeCheckout)} onClick={() => mutateCart(() => transferGuestCart(customerToken))}>Transferir artigos do visitante</button>
                 </div>
-                <div className="cart-summary">
-                  {checkoutStep === 'cart' ? (
-                    <>
-                      <div><span>Subtotal</span><strong>{formatMzn(cartTotal)}</strong></div>
-                      <p>Os custos de envio sao calculados na finalizacao.</p>
-                      {cartError && <p className="cart-error" role="alert">{cartError}</p>}
-                      <button type="button" onClick={handleCheckout}>{isCustomer ? 'Pagar' : 'Entrar para pagar'}</button>
-                    </>
-                  ) : (
-                    <>
-                      <button className="cart-payment-back" type="button" onClick={() => { setCheckoutStep('cart'); setCartError('') }}>Voltar ao saco</button>
-                      <div className="cart-payment-title"><span>Passo 2 · Pagamento</span><strong>{formatMzn(cartTotal)}</strong></div>
-                      <fieldset className="cart-payment-methods">
-                        <legend>Escolhe o método de pagamento</legend>
-                        {availablePaymentMethods.map((method) => (
-                          <label className={selectedPaymentMethod === method.value ? 'is-selected' : ''} key={method.value}>
-                            <input type="radio" name="payment-method" value={method.value} checked={selectedPaymentMethod === method.value} onChange={() => { setSelectedPaymentMethod(method.value); setCartError('') }} />
-                            {method.icon && <img src={method.icon} alt="" aria-hidden="true" />}
-                            <span><strong>{method.label}</strong><small>{method.detail}</small></span>
-                          </label>
-                        ))}
-                      </fieldset>
-                      {!paymentConfig.paysuite_enabled && <p className="cart-payment-test">PaySuite ainda não está configurado. Podes pagar por transferência bancária ou em dinheiro.</p>}
-                      {selectedPaymentMethod === 'cash' && <p className="cart-payment-test">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
-                      {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-test">Transfere {formatMzn(cartTotal)} para a conta <strong>{paymentConfig.bank_transfer_account || '5354567361084907'}</strong>. Depois de criar a encomenda, usa o número da encomenda como referência e aguarda a confirmação do administrador.</p>}
-                      {cartError && <p className="cart-error" role="alert">{cartError}</p>}
-                      <p className="cart-payment-note">Após a confirmação do pagamento, a encomenda é finalizada e a factura fica disponível para imprimir.</p>
-                      <button type="button" onClick={handlePayment} disabled={isPaying}>{isPaying ? 'A preparar pagamento...' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : selectedPaymentMethod === 'bank_transfer' ? 'Criar encomenda e ver dados bancários' : paymentMethods.find((method) => method.value === selectedPaymentMethod)?.testOnly ? 'Simular pagamento de teste' : `Pagar ${formatMzn(cartTotal)}`}</button>
-                    </>
+              )}
+              {cartLoading ? (
+                <p className="cart-payment-note" role="status">A carregar o saco…</p>
+              ) : !hasCartContent ? (
+                <div className="cart-empty">
+                  <Icon name="bag" size={28} />
+                  {!cartError && <p>O teu saco está vazio.</p>}
+                  <a className="cart-continue" href="#colecao" onClick={() => setCartOpen(false)}>Descobrir a coleção</a>
+                </div>
+              ) : choosingPayment ? (
+                <section className="cart-payment" aria-labelledby="cart-payment-title">
+                  <button className="cart-payment-back" type="button" autoFocus onClick={() => { setCheckoutStep('cart'); setCartError('') }}>
+                    <Icon name="arrow" size={15} /> Voltar ao saco
+                  </button>
+                  <h3 id="cart-payment-title">Método de pagamento</h3>
+                  {availablePaymentMethods.length > 0 && (
+                    <fieldset className="cart-payment-methods" aria-labelledby="cart-payment-title">
+                      {availablePaymentMethods.map((method) => (
+                        <label className={selectedPaymentMethod === method.value ? 'is-selected' : ''} key={method.value}>
+                          <input type="radio" name="payment-method" value={method.value} checked={selectedPaymentMethod === method.value} onChange={() => { setPreferredPaymentMethod(method.value); setCartError('') }} disabled={isPaying} />
+                          <span><strong>{method.label}</strong><small>{method.detail}</small></span>
+                          {method.icon && <img src={method.icon} alt="" aria-hidden="true" />}
+                        </label>
+                      ))}
+                    </fieldset>
                   )}
+                  {!paymentConfig && !cartError && <p className="cart-payment-note" role="status">A carregar métodos de pagamento…</p>}
+                  {selectedPaymentMethod === 'visa' && <p className="cart-payment-note">Introduz os dados do cartão na página segura da Stripe.</p>}
+                  {selectedPaymentMethod === 'visa' && paymentConfig.stripe_test_mode && <p className="cart-payment-note">Modo de teste Stripe. Usa um cartão de teste.</p>}
+                  {selectedPaymentMethod === 'cash' && <p className="cart-payment-note">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
+                  {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-note">Transfere {formatMzn(cartTotal)} para a conta <strong>{paymentConfig.bank_transfer_account}</strong>. Usa o número da encomenda como referência.</p>}
+                </section>
+              ) : (
+                <>
+                  {pendingStripeCheckout && <p className="cart-feedback cart-pending" role="status">Pagamento Stripe em aberto. Encerra a sessão para editar o saco.</p>}
+                  <div className="cart-item-list">
+                    {cartItems.map((item) => (
+                      <article className="cart-item" key={item.id}>
+                        <div className="cart-item-image">{item.image && <img src={item.image} alt={item.alt} />}</div>
+                        <div className="cart-item-copy">
+                          <p className="product-category">{item.category}</p>
+                          <h3>{item.name}</h3>
+                          <p className="cart-item-price">{formatMzn(item.price)}</p>
+                          <div className="cart-quantity">
+                            <button type="button" aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity - 1)} disabled={Boolean(pendingStripeCheckout) || cartBusy}>−</button>
+                            <span>{item.quantity}</span>
+                            <button type="button" aria-label={`Aumentar quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity + 1)} disabled={Boolean(pendingStripeCheckout) || cartBusy || item.quantity >= item.stock}>+</button>
+                            <button className="cart-remove" type="button" onClick={() => changeQuantity(item, 0)} disabled={Boolean(pendingStripeCheckout) || cartBusy}>Remover</button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {!cartLoading && hasCartContent && (
+              <footer className="cart-summary">
+                <div className="cart-total">
+                  <span>{pendingStripeCheckout ? `Encomenda ${pendingStripeCheckout.order_number}` : choosingPayment ? 'Total a pagar' : 'Subtotal'}</span>
+                  <strong>{formatMzn(pendingStripeCheckout?.amount ?? cartTotal)}</strong>
                 </div>
-              </>
+                {pendingStripeCheckout ? (
+                  <>
+                    <button className="cart-primary" type="button" disabled={isPaying} onClick={() => window.location.assign(pendingStripeCheckout.checkout_url)}>Retomar pagamento Stripe</button>
+                    <div className="cart-stripe-actions">
+                      <button className="text-link" type="button" disabled={isPaying} onClick={() => updateStripePayment('refresh')}>Atualizar estado</button>
+                      <button className="text-link" type="button" disabled={isPaying} onClick={() => updateStripePayment('cancel')}>Cancelar sessão</button>
+                    </div>
+                  </>
+                ) : choosingPayment ? (
+                  <button className="cart-primary" type="button" onClick={handlePayment} disabled={cartBusy || !selectedMethod}>{isPaying ? 'A preparar pagamento…' : selectedPaymentMethod === 'cash' ? 'Registar pagamento em dinheiro' : selectedPaymentMethod === 'bank_transfer' ? 'Criar encomenda e ver dados bancários' : selectedMethod?.testOnly ? 'Simular pagamento de teste' : `Pagar ${formatMzn(cartTotal)}`}</button>
+                ) : (
+                  <button className="cart-primary" type="button" onClick={handleCheckout} disabled={cartBusy}>{isCustomer ? 'Pagar' : 'Entrar para pagar'}</button>
+                )}
+              </footer>
             )}
           </aside>
         </div>
@@ -459,7 +593,7 @@ function MainHome({ session, onSession, onLogout }) {
         token={session?.token}
         onAuthSuccess={handleAuthSuccess}
         onAdminLogin={onSession}
-        onLogout={async () => { setAccountOpen(false); await onLogout() }}
+        onLogout={handleLogout}
       />
     </div>
   )

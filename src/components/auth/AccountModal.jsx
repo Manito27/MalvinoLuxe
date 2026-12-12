@@ -3,47 +3,23 @@ import { authApi, listResults, ordersApi } from '../../services/api.js'
 import { formatMzn } from '../../utils/currency.js'
 import './AccountModal.css'
 
-function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogin, onLogout }) {
+function AccountModal({ isOpen, ...props }) {
+  return isOpen ? <AccountDialog {...props} /> : null
+}
+
+function AccountDialog({ onClose, user, token, onAuthSuccess, onAdminLogin, onLogout }) {
   const [mode, setMode] = useState('login')
   const [accessType, setAccessType] = useState('customer')
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [orders, setOrders] = useState([])
-  const [ordersError, setOrdersError] = useState('')
-  const [isLoadingOrders, setIsLoadingOrders] = useState(false)
 
   useEffect(() => {
-    if (!isOpen || !user || user.role !== 'customer' || !token) {
-      setOrders([])
-      setOrdersError('')
-      setIsLoadingOrders(false)
-      return undefined
-    }
-
-    let active = true
-    setIsLoadingOrders(true)
-    setOrdersError('')
-    ordersApi.list(token)
-      .then((data) => { if (active) setOrders(listResults(data)) })
-      .catch((loadError) => { if (active) setOrdersError(loadError.message) })
-      .finally(() => { if (active) setIsLoadingOrders(false) })
-    return () => { active = false }
-  }, [isOpen, user?.id, user?.role, token])
-
-  useEffect(() => {
-    if (!isOpen) return undefined
     const closeOnEscape = (event) => {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [isOpen, onClose])
-
-  useEffect(() => {
-    if (isOpen) setError('')
-  }, [isOpen, mode, accessType])
-
-  if (!isOpen) return null
+  }, [onClose])
 
   const handleOverlayClick = (event) => {
     if (event.target === event.currentTarget) onClose()
@@ -51,6 +27,7 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
 
   const handleBackendSubmit = async (event) => {
     event.preventDefault()
+    if (isSubmitting) return
     setError('')
     setIsSubmitting(true)
     const formData = new FormData(event.currentTarget)
@@ -93,13 +70,11 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
             <h2 id="account-title">Olá, {user.name}.</h2>
             <p className="account-email">{user.email}</p>
             {user.contact && <p className="account-contact">Contacto: {user.contact}</p>}
-            {user.role === 'customer' && <CustomerOrderHistory orders={orders} error={ordersError} isLoading={isLoadingOrders} token={token} onRefresh={async () => {
-              setIsLoadingOrders(true)
-              setOrdersError('')
-              try { setOrders(listResults(await ordersApi.list(token))) } catch (loadError) { setOrdersError(loadError.message) } finally { setIsLoadingOrders(false) }
-            }} />}
+            {user.role === 'customer' && token && <CustomerOrderHistory key={token} token={token} />}
             <p className="account-description">A tua coleção e o teu saco de compras continuam disponíveis na loja.</p>
-            <button className="account-submit" type="button" onClick={onClose}>Continuar a comprar</button>
+            {user.role === 'admin'
+              ? <a className="account-submit account-panel-link" href="/">Voltar ao painel</a>
+              : <button className="account-submit" type="button" onClick={onClose}>Continuar a comprar</button>}
             <button className="account-logout" type="button" onClick={onLogout}>Terminar sessão</button>
           </div>
         ) : (
@@ -109,8 +84,8 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
             <p className="account-description">{mode === 'login' ? 'Acompanha as tuas compras e guarda os teus essenciais.' : 'Regista os teus dados para uma experiência mais simples.'}</p>
 
             <div className="account-mode-tabs" role="tablist" aria-label="Tipo de formulário">
-              <button className={mode === 'login' ? 'is-selected' : ''} type="button" role="tab" aria-selected={mode === 'login'} onClick={() => setMode('login')}>Iniciar sessão</button>
-              <button className={mode === 'register' ? 'is-selected' : ''} type="button" role="tab" aria-selected={mode === 'register'} onClick={() => { setMode('register'); setAccessType('customer') }}>Registar</button>
+              <button className={mode === 'login' ? 'is-selected' : ''} type="button" role="tab" aria-selected={mode === 'login'} disabled={isSubmitting} onClick={() => { setMode('login'); setError('') }}>Iniciar sessão</button>
+              <button className={mode === 'register' ? 'is-selected' : ''} type="button" role="tab" aria-selected={mode === 'register'} disabled={isSubmitting} onClick={() => { setMode('register'); setAccessType('customer'); setError('') }}>Registar</button>
             </div>
 
             <form className="account-form" onSubmit={handleBackendSubmit}>
@@ -118,11 +93,11 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
                 <fieldset className="account-access-type">
                   <legend>Entrar como</legend>
                   <label className={accessType === 'customer' ? 'is-selected' : ''}>
-                    <input type="radio" name="accessType" value="customer" checked={accessType === 'customer'} onChange={() => setAccessType('customer')} />
+                    <input type="radio" name="accessType" value="customer" checked={accessType === 'customer'} disabled={isSubmitting} onChange={() => { setAccessType('customer'); setError('') }} />
                     Cliente
                   </label>
                   <label className={accessType === 'admin' ? 'is-selected' : ''}>
-                    <input type="radio" name="accessType" value="admin" checked={accessType === 'admin'} onChange={() => setAccessType('admin')} />
+                    <input type="radio" name="accessType" value="admin" checked={accessType === 'admin'} disabled={isSubmitting} onChange={() => { setAccessType('admin'); setError('') }} />
                     Administrador
                   </label>
                 </fieldset>
@@ -144,10 +119,30 @@ function AccountModal({ isOpen, onClose, user, token, onAuthSuccess, onAdminLogi
   )
 }
 
-function CustomerOrderHistory({ orders, error, isLoading, token, onRefresh }) {
+function CustomerOrderHistory({ token }) {
+  const [orders, setOrders] = useState([])
+  const [error, setError] = useState('')
+  const [isLoading, setIsLoading] = useState(true)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    ordersApi.list(token)
+      .then((data) => { if (active) setOrders(listResults(data)) })
+      .catch((loadError) => { if (active) setError(loadError.message) })
+      .finally(() => { if (active) setIsLoading(false) })
+    return () => { active = false }
+  }, [token, revision])
+
+  const refresh = () => {
+    setError('')
+    setIsLoading(true)
+    setRevision((value) => value + 1)
+  }
+
   return (
     <section className="account-order-history" aria-labelledby="account-orders-title">
-      <div className="account-orders-heading"><h3 id="account-orders-title">Historico de compras</h3><span>{orders.length}</span><button type="button" onClick={onRefresh} disabled={isLoading}>Atualizar</button></div>
+      <div className="account-orders-heading"><h3 id="account-orders-title">Histórico de compras</h3><span>{orders.length}</span><button type="button" onClick={refresh} disabled={isLoading}>Atualizar</button></div>
       {isLoading && <p className="account-orders-message" role="status">A carregar as tuas encomendas...</p>}
       {error && <p className="account-orders-message is-error" role="alert">Nao foi possivel carregar o historico: {error}</p>}
       {!isLoading && !error && orders.length === 0 && <p className="account-orders-message">Ainda nao tens encomendas. Os teus pedidos aparecerao aqui.</p>}

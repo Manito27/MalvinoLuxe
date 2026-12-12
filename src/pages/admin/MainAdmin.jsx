@@ -32,6 +32,7 @@ function MainAdmin({ admin, token, onLogout }) {
   const [payments, setPayments] = useState([])
   const [orders, setOrders] = useState([])
   const [isLoading, setIsLoading] = useState(true)
+  const [dataRevision, setDataRevision] = useState(0)
   const [dataError, setDataError] = useState('')
   const [articleError, setArticleError] = useState('')
   const [orderActionError, setOrderActionError] = useState('')
@@ -67,7 +68,13 @@ function MainAdmin({ admin, token, onLogout }) {
       .catch((error) => { if (active) setDataError(error.message) })
       .finally(() => { if (active) setIsLoading(false) })
     return () => { active = false }
-  }, [token])
+  }, [token, dataRevision])
+
+  const refreshData = () => {
+    setIsLoading(true)
+    setDataError('')
+    setDataRevision((revision) => revision + 1)
+  }
 
   const activeItem = menuItems.find((item) => item.id === activeView) || menuItems[0]
   const saveArticle = async (event) => {
@@ -85,6 +92,10 @@ function MainAdmin({ admin, token, onLogout }) {
       }
       if (!formData.get('image')?.name) formData.delete('image')
       formData.set('category', String(category.id))
+      if (editingArticle) {
+        if (Number(formData.get('stock')) === editingArticle.stock) formData.delete('stock')
+        else formData.set('expected_stock', String(editingArticle.stock))
+      }
       const savedProduct = editingArticle
         ? await adminApi.updateProduct(token, editingArticle.id, formData)
         : await adminApi.createProduct(token, formData)
@@ -147,6 +158,10 @@ function MainAdmin({ admin, token, onLogout }) {
     try {
       const updated = await adminApi.updateOrder(token, order.id, changes)
       setOrders((items) => items.map((item) => item.id === order.id ? updated : item))
+      const affectedPayments = new Map((updated.payments || []).map((payment) => [payment.id, payment]))
+      setPayments((items) => items.map((payment) => affectedPayments.has(payment.id)
+        ? { ...payment, ...affectedPayments.get(payment.id) }
+        : payment))
       return updated
     } catch (error) {
       setOrderActionError(error.message)
@@ -240,7 +255,7 @@ function MainAdmin({ admin, token, onLogout }) {
         <p className="admin-menu-label">GESTÃO DA LOJA</p>
         <nav className="admin-nav" aria-label="Menu de administração">
           {menuItems.map((item) => (
-            <button className={activeView === item.id ? 'is-active' : ''} type="button" key={item.id} onClick={() => setActiveView(item.id)}>
+            <button className={activeView === item.id ? 'is-active' : ''} type="button" key={item.id} aria-current={activeView === item.id ? 'page' : undefined} onClick={() => setActiveView(item.id)}>
               <span className="admin-nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
               {item.id === 'orders' && <span className="admin-nav-count">{orders.length}</span>}
             </button>
@@ -252,7 +267,7 @@ function MainAdmin({ admin, token, onLogout }) {
       <div className="admin-workspace">
         <header className="admin-topbar">
           <div className="admin-breadcrumb"><span>Painel</span><span>/</span><strong>{activeItem.label}</strong></div>
-          <div className="admin-top-actions"><a href="/" className="admin-store-link">Ver loja ↗</a><span className="admin-avatar" aria-hidden="true">{(admin?.email || 'A').slice(0, 1).toUpperCase()}</span><div className="admin-identity"><strong>Administrador</strong><span>{admin?.email || 'admin@malvinoluxe.com'}</span></div><button type="button" className="admin-logout" onClick={onLogout}>Sair</button></div>
+          <div className="admin-top-actions"><button type="button" className="admin-action-button" onClick={refreshData} disabled={isLoading || Boolean(savingOrderId || approvingPaymentId) || isSavingArticle}>Atualizar dados</button><a href="/?view=store" className="admin-store-link">Ver loja ↗</a><span className="admin-avatar" aria-hidden="true">{(admin?.email || 'A').slice(0, 1).toUpperCase()}</span><div className="admin-identity"><strong>Administrador</strong><span>{admin?.email || 'admin@malvinoluxe.com'}</span></div><button type="button" className="admin-logout" onClick={onLogout}>Sair</button></div>
         </header>
 
         <main className="admin-main">
@@ -260,12 +275,12 @@ function MainAdmin({ admin, token, onLogout }) {
           {isLoading && <p className="admin-data-message" role="status">A carregar dados do backend…</p>}
           {dataError && <p className="admin-data-message is-error" role="alert">{dataError}</p>}
 
-          {activeView === 'overview' && <Overview onNavigate={setActiveView} orders={orders} articles={articles} customers={customers} />}
+          {activeView === 'overview' && <Overview onNavigate={setActiveView} orders={orders} articles={articles} customers={customers} payments={payments} />}
           {activeView === 'articles' && <Articles articles={articles} showForm={showArticleForm} editingArticle={editingArticle} onSave={saveArticle} isSaving={isSavingArticle} imagePreview={articleImage} imageError={articleImageError} error={articleError} onImageChange={handleArticleImageChange} onEdit={editArticle} onTogglePublication={toggleArticlePublication} onDelete={removeArticle} selectedArticle={selectedArticle} onViewDetails={setSelectedArticle} onCloseDetails={() => setSelectedArticle(null)} />}
           {activeView === 'customers' && <Customers customers={customers} />}
           {activeView === 'payments' && <Payments payments={payments} orders={orders} onApproveManual={approveManualPayment} approvingPaymentId={approvingPaymentId} onPreviewInvoice={previewPaymentInvoice} previewingPaymentId={previewingPaymentId} onPrintInvoice={printPaymentInvoice} printingPaymentId={printingPaymentId} error={orderActionError} />}
           {activeView === 'orders' && <Orders orders={orders} onUpdateOrder={updateOrder} savingOrderId={savingOrderId} error={orderActionError} />}
-          {activeView === 'reports' && <Reports />}
+          {activeView === 'reports' && <Reports payments={payments} />}
           {activeView === 'settings' && <Settings admin={admin} />}
         </main>
       </div>
@@ -286,27 +301,27 @@ function getDescription(view) {
   return descriptions[view] || ''
 }
 
-function Overview({ onNavigate, orders, articles, customers }) {
-  const sales = orders.reduce((total, order) => total + Number(order.total || 0), 0)
+function Overview({ onNavigate, orders, articles, customers, payments }) {
+  const confirmedPayments = payments.filter((payment) => payment.status === 'confirmed')
+  const sales = confirmedPayments.reduce((total, payment) => total + Number(payment.amount), 0)
   return (
     <>
       <section className="admin-stat-grid" aria-label="Indicadores da loja">
-        <Stat label="Vendas registadas" value={formatMzn(sales)} change={orders.length} detail="encomendas no backend" />
-        <Stat label="Encomendas" value={orders.length} change="Dados reais" detail="registadas na loja" />
-        <Stat label="Clientes" value={customers.length} change="Dados reais" detail="contas registadas" />
-        <Stat label="Artigos activos" value={articles.filter((article) => article.status === 'Publicado').length} change={articles.length} detail="artigos no catalogo" subdued />
+        <Stat label="Vendas pagas" value={formatMzn(sales)} detail={`${confirmedPayments.length} pagamentos confirmados`} />
+        <Stat label="Encomendas" value={orders.length} />
+        <Stat label="Clientes" value={customers.length} />
+        <Stat label="Artigos activos" value={articles.filter((article) => article.status === 'Publicado').length} detail={`${articles.length} artigos no catálogo`} />
       </section>
       <section className="admin-panel">
-        <div className="admin-panel-heading"><div><h2>Encomendas recentes</h2><p>Ultima atividade da loja</p></div><button type="button" onClick={() => onNavigate('orders')}>Ver todas <span aria-hidden="true">→</span></button></div>
-        <OrderTable orders={orders.slice(0, 5)} />
+        <div className="admin-panel-heading"><h2>Encomendas recentes</h2><button type="button" onClick={() => onNavigate('orders')}>Ver todas <span aria-hidden="true">→</span></button></div>
+        {orders.length > 0 ? <OrderTable orders={orders.slice(0, 5)} /> : <p className="admin-data-message admin-empty-panel">As novas encomendas aparecem aqui.</p>}
       </section>
-      <section className="admin-panel admin-welcome-panel"><div className="admin-welcome-icon">✳</div><div><p className="admin-overline">Tudo num so lugar</p><h2>Bem-vindo ao painel Malvino Luxe</h2><p>Os dados apresentados sao carregados do backend.</p></div><span className="admin-welcome-mark">ML</span></section>
     </>
   )
 }
 
-function Stat({ label, value, change, detail, subdued = false }) {
-  return <article className="admin-stat"><div className="admin-stat-top"><span>{label}</span><span className={subdued ? 'admin-stat-neutral' : 'admin-stat-change'}>{subdued ? '!' : '↗'} {change}</span></div><strong>{value}</strong><p>{detail}</p></article>
+function Stat({ label, value, detail }) {
+  return <article className="admin-stat"><span className="admin-stat-label">{label}</span><strong>{value}</strong>{detail && <p>{detail}</p>}</article>
 }
 
 function Articles({
@@ -344,7 +359,7 @@ function Articles({
       )}
       {error && <p className="admin-data-message is-error" role="alert">{error}</p>}
       <div className="admin-panel-heading"><div><h2>Catalogo de artigos</h2><p>{filteredArticles.length} de {articles.length} artigos</p></div><label className="admin-category-filter">Categoria<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">Todas as categorias</option>{categories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label></div>
-      <div className="admin-table-scroll">
+      <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Tabela de artigos">
         <table className="admin-table">
           <thead><tr><th>Artigo</th><th>Categoria</th><th>Preco</th><th>Stock</th><th>Estado</th><th>Accoes</th></tr></thead>
           <tbody>{filteredArticles.map((article) => (
@@ -396,7 +411,7 @@ function Articles({
 }
 
 function Customers({ customers }) {
-  return <section className="admin-panel"><div className="admin-panel-heading"><div><h2>Clientes registados</h2><p>{customers.length} contas devolvidas pelo backend</p></div></div><div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Cliente</th><th>Contacto</th><th>Registo</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.id}><td><span className="admin-customer-avatar">{customer.name.slice(0, 1)}</span><span className="admin-customer-copy"><strong>{customer.name}</strong><small>{customer.email}</small></span></td><td>{customer.contact}</td><td>{customer.created_at ? new Date(customer.created_at).toLocaleDateString('pt-MZ') : '-'}</td></tr>)}</tbody></table></div>{customers.length === 0 && <p className="admin-data-message">Ainda nao existem clientes registados.</p>}</section>
+  return <section className="admin-panel"><div className="admin-panel-heading"><div><h2>Clientes registados</h2><p>{customers.length} contas devolvidas pelo backend</p></div></div><div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Tabela de clientes"><table className="admin-table"><thead><tr><th>Cliente</th><th>Contacto</th><th>Registo</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.id}><td><span className="admin-customer-avatar">{customer.name.slice(0, 1)}</span><span className="admin-customer-copy"><strong>{customer.name}</strong><small>{customer.email}</small></span></td><td>{customer.contact}</td><td>{customer.created_at ? new Date(customer.created_at).toLocaleDateString('pt-MZ') : '-'}</td></tr>)}</tbody></table></div>{customers.length === 0 && <p className="admin-data-message">Ainda nao existem clientes registados.</p>}</section>
 }
 
 const orderStatusOptions = [
@@ -407,6 +422,18 @@ const orderStatusOptions = [
   { value: 'cancelled', label: 'Cancelada' },
 ]
 
+function OrderStatusOptions({ order }) {
+  const payments = order.payments || []
+  const paid = payments.some((payment) => payment.status === 'confirmed')
+  const onlinePending = payments.some((payment) => payment.status === 'pending' && payment.provider !== 'manual')
+  return orderStatusOptions.map(({ value, label }) => (
+    <option key={value} value={value} disabled={value !== order.status && (
+      order.status === 'cancelled'
+      || (value === 'cancelled' ? paid || onlinePending : value !== 'pending' && !paid)
+    )}>{label}</option>
+  ))
+}
+
 function Payments({ payments, orders, onApproveManual, approvingPaymentId, onPreviewInvoice, previewingPaymentId, onPrintInvoice, printingPaymentId, error }) {
   const [selectedPaymentId, setSelectedPaymentId] = useState(null)
   const selectedPayment = payments.find((payment) => payment.id === selectedPaymentId)
@@ -414,9 +441,9 @@ function Payments({ payments, orders, onApproveManual, approvingPaymentId, onPre
 
   return (
     <section className="admin-panel">
-      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Confirma pagamentos PaySuite e aprova transferências bancárias ou dinheiro recebido.</p></div></div>
+      <div className="admin-panel-heading"><div><h2>Pagamentos</h2><p>Acompanha pagamentos Stripe e PaySuite e aprova transferências bancárias ou dinheiro recebido.</p></div></div>
       {error && <p className="admin-data-message is-error" role="alert">{error}</p>}
-      <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Referência</th><th>Encomenda</th><th>Método</th><th>Valor</th><th>Estado</th><th>Ação</th></tr></thead><tbody>{payments.map((payment) => (
+      <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Tabela de pagamentos"><table className="admin-table"><thead><tr><th>Referência</th><th>Encomenda</th><th>Método</th><th>Valor</th><th>Estado</th><th>Ação</th></tr></thead><tbody>{payments.map((payment) => (
         <tr key={payment.id}><td><strong>{payment.reference}</strong></td><td>{payment.order_number}</td><td>{payment.method_label || payment.method}</td><td>{formatMzn(payment.amount)}</td><td>{payment.status_label || payment.status}</td><td><div className="admin-payment-actions"><button className="admin-action-button" type="button" onClick={() => setSelectedPaymentId(payment.id)}>Detalhes</button>{(payment.method === 'cash' || payment.method === 'bank_transfer') && payment.status === 'pending' ? <button className="admin-action-button" type="button" disabled={approvingPaymentId === payment.id} onClick={() => onApproveManual(payment)}>{approvingPaymentId === payment.id ? 'A aprovar...' : payment.method === 'bank_transfer' ? 'Confirmar transferência' : 'Aprovar dinheiro'}</button> : payment.invoice_available || payment.status === 'confirmed' ? <><button className="admin-action-button" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPreviewInvoice(payment)}>{previewingPaymentId === payment.id ? 'A preparar...' : 'Visualizar'}</button><button className="admin-action-button admin-action-button-primary" type="button" disabled={previewingPaymentId === payment.id || printingPaymentId === payment.id} onClick={() => onPrintInvoice(payment)}>{printingPaymentId === payment.id ? 'A preparar...' : 'Imprimir'}</button></> : null}</div></td></tr>
       ))}</tbody></table></div>
       {payments.length === 0 && <p className="admin-data-message">Ainda não existem pagamentos registados.</p>}
@@ -458,7 +485,8 @@ function PaymentDetails({ payment, order, onClose }) {
 function Orders({ orders, onUpdateOrder, savingOrderId, error }) {
   const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [selectedOrder, setSelectedOrder] = useState(null)
+  const [selectedOrderId, setSelectedOrderId] = useState(null)
+  const selectedOrder = orders.find((order) => order.id === selectedOrderId)
   const query = search.trim().toLocaleLowerCase('pt')
   const filteredOrders = orders.filter((order) => {
     const matchesStatus = statusFilter === 'all' || order.status === statusFilter
@@ -466,44 +494,37 @@ function Orders({ orders, onUpdateOrder, savingOrderId, error }) {
     return matchesStatus && matchesSearch
   })
 
-  const updateSelectedOrder = async (changes) => {
-    const updated = await onUpdateOrder(selectedOrder, changes)
-    if (updated) setSelectedOrder(updated)
-    return updated
-  }
-
   return (
     <section className="admin-panel">
       <div className="admin-panel-heading admin-order-heading"><div><h2>Todas as encomendas</h2><p>{filteredOrders.length} de {orders.length} encomendas</p></div><div className="admin-order-filters"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Pesquisar encomenda ou cliente" aria-label="Pesquisar encomendas" /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filtrar encomendas por estado"><option value="all">Todos os estados</option>{orderStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div></div>
       {error && <p className="admin-data-message is-error" role="alert">{error}</p>}
-      <OrderTable orders={filteredOrders} editable onStatusChange={(order, status) => onUpdateOrder(order, { status }).catch(() => {})} onViewDetails={setSelectedOrder} savingOrderId={savingOrderId} />
+      <OrderTable orders={filteredOrders} editable onStatusChange={(order, status) => onUpdateOrder(order, { status }).catch(() => {})} onViewDetails={(order) => setSelectedOrderId(order.id)} savingOrderId={savingOrderId} />
       {orders.length === 0 && <p className="admin-data-message">Ainda nao existem encomendas.</p>}
       {orders.length > 0 && filteredOrders.length === 0 && <p className="admin-data-message">Nao foram encontradas encomendas com estes filtros.</p>}
-      {selectedOrder && <OrderDetails order={selectedOrder} saving={savingOrderId === selectedOrder.id} onClose={() => setSelectedOrder(null)} onUpdate={updateSelectedOrder} />}
+      {selectedOrder && <OrderDetails key={selectedOrder.id} order={selectedOrder} saving={savingOrderId === selectedOrder.id} onClose={() => setSelectedOrderId(null)} onUpdate={(changes) => onUpdateOrder(selectedOrder, changes)} />}
     </section>
   )
 }
 
 function OrderTable({ orders, editable = false, onStatusChange, onViewDetails, savingOrderId }) {
-  return <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Encomenda</th><th>Cliente</th><th>Data</th><th>Total</th><th>Estado</th>{editable && <th>Gestao</th>}</tr></thead><tbody>{orders.map((order) => {
+  return <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Tabela de encomendas"><table className="admin-table"><thead><tr><th>Encomenda</th><th>Cliente</th><th>Data</th><th>Total</th><th>Estado</th>{editable && <th>Gestao</th>}</tr></thead><tbody>{orders.map((order) => {
     const status = order.status_label || order.status || '-'
     const date = order.created_at ? new Date(order.created_at).toLocaleDateString('pt-MZ') : order.date || '-'
-    return <tr key={order.id || order.order_number}><td><strong>{order.order_number || order.id}</strong></td><td><span className="admin-order-customer">{order.customer_name || order.customer || '-'}</span><small className="admin-order-email">{order.customer_email}</small></td><td>{date}</td><td>{formatMzn(order.total || 0)}</td><td>{editable ? <select className="admin-inline-select" aria-label={'Estado da encomenda ' + order.order_number} value={order.status} disabled={savingOrderId === order.id} onChange={(event) => onStatusChange(order, event.target.value)}>{orderStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <span className={'admin-status-pill ' + (order.status === 'pending' || order.status === 'processing' ? 'is-pending' : order.status === 'cancelled' ? 'is-muted' : '')}>{status}</span>}</td>{editable && <td><button className="admin-action-button" type="button" onClick={() => onViewDetails(order)}>Detalhes</button></td>}</tr>
+    return <tr key={order.id || order.order_number}><td><strong>{order.order_number || order.id}</strong></td><td><span className="admin-order-customer">{order.customer_name || order.customer || '-'}</span><small className="admin-order-email">{order.customer_email}</small></td><td>{date}</td><td>{formatMzn(order.total || 0)}</td><td>{editable ? <select className="admin-inline-select" aria-label={'Estado da encomenda ' + order.order_number} value={order.status} disabled={savingOrderId === order.id} onChange={(event) => onStatusChange(order, event.target.value)}><OrderStatusOptions order={order} /></select> : <span className={'admin-status-pill ' + (order.status === 'pending' || order.status === 'processing' ? 'is-pending' : order.status === 'cancelled' ? 'is-muted' : '')}>{status}</span>}</td>{editable && <td><button className="admin-action-button" type="button" onClick={() => onViewDetails(order)}>Detalhes</button></td>}</tr>
   })}</tbody></table></div>
 }
 
 function OrderDetails({ order, saving, onClose, onUpdate }) {
-  const [notes, setNotes] = useState(order.notes || '')
+  const [notesDraft, setNotesDraft] = useState(null)
+  const notes = notesDraft ?? (order.notes || '')
   const [isSavingNotes, setIsSavingNotes] = useState(false)
   const [localError, setLocalError] = useState('')
-
-  useEffect(() => { setNotes(order.notes || '') }, [order.id, order.updated_at])
 
   const saveNotes = async (event) => {
     event.preventDefault()
     setLocalError('')
     setIsSavingNotes(true)
-    try { await onUpdate({ notes }) } catch (saveError) { setLocalError(saveError.message) } finally { setIsSavingNotes(false) }
+    try { await onUpdate({ notes }); setNotesDraft(null) } catch (saveError) { setLocalError(saveError.message) } finally { setIsSavingNotes(false) }
   }
 
   return (
@@ -512,21 +533,50 @@ function OrderDetails({ order, saving, onClose, onUpdate }) {
         <button className="admin-detail-close" type="button" aria-label="Fechar detalhes da encomenda" onClick={onClose}>x</button>
         <p className="admin-overline">Gestao de encomenda</p><h2 id="order-detail-title">{order.order_number}</h2>
         <div className="admin-order-detail-grid"><div><span>Cliente</span><strong>{order.customer_name || '-'}</strong><small>{order.customer_email || '-'}</small><small>{order.customer_contact || '-'}</small></div><div><span>Data</span><strong>{order.created_at ? new Date(order.created_at).toLocaleString('pt-MZ') : '-'}</strong></div><div><span>Total</span><strong>{formatMzn(order.total)}</strong></div></div>
-        <label className="admin-order-status-control">Estado da encomenda<select value={order.status} disabled={saving} onChange={async (event) => { try { await onUpdate({ status: event.target.value }) } catch (updateError) { setLocalError(updateError.message) } }}>{orderStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+        <label className="admin-order-status-control">Estado da encomenda<select value={order.status} disabled={saving} onChange={async (event) => { setLocalError(''); try { await onUpdate({ status: event.target.value }) } catch (updateError) { setLocalError(updateError.message) } }}><OrderStatusOptions order={order} /></select></label>
         <h3 className="admin-order-section-title">Artigos</h3>
         <div className="admin-order-items">{(order.items || []).map((item) => <div className="admin-order-item" key={item.id}><span><strong>{item.product_name}</strong><small>{item.quantity} x {formatMzn(item.unit_price)}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div>
         <div className="admin-order-totals"><p><span>Subtotal</span><strong>{formatMzn(order.subtotal)}</strong></p><p><span>Entrega</span><strong>{formatMzn(order.delivery_fee)}</strong></p><p><span>Total</span><strong>{formatMzn(order.total)}</strong></p></div>
         <h3 className="admin-order-section-title">Pagamentos</h3>
         {order.payments?.length ? <div className="admin-order-payments">{order.payments.map((payment) => <div key={payment.id}><span><strong>{payment.reference}</strong><small>{payment.method_label || payment.method} / {payment.status_label || payment.status}</small></span><strong>{formatMzn(payment.amount)}</strong></div>)}</div> : <p className="admin-order-empty">Aguardando o pagamento e a confirmação automática do provedor.</p>}
-        <form className="admin-order-notes" onSubmit={saveNotes}><label>Nota visivel ao cliente<textarea rows="3" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Escreve uma atualizacao para o cliente" /></label>{(localError) && <p className="admin-data-message is-error" role="alert">{localError}</p>}<button className="admin-primary-button" type="submit" disabled={isSavingNotes}>{isSavingNotes ? 'A guardar...' : 'Guardar nota'}</button></form>
+        <form className="admin-order-notes" onSubmit={saveNotes}><label>Nota visivel ao cliente<textarea rows="3" value={notes} onChange={(event) => setNotesDraft(event.target.value)} placeholder="Escreve uma atualizacao para o cliente" /></label>{(localError) && <p className="admin-data-message is-error" role="alert">{localError}</p>}<button className="admin-primary-button" type="submit" disabled={saving || isSavingNotes}>{isSavingNotes ? 'A guardar...' : 'Guardar nota'}</button></form>
         <div className="admin-detail-actions"><button className="admin-secondary-button" type="button" onClick={onClose}>Fechar</button></div>
       </section>
     </div>
   )
 }
 
-function Reports() {
-  return <section className="admin-panel admin-report-panel"><div className="admin-panel-heading"><div><h2>Resumo de vendas</h2><p>Desempenho dos últimos 7 dias</p></div><div className="admin-table-filter">Últimos 7 dias⌄</div></div><div className="admin-bars" aria-label="Gráfico demonstrativo de vendas"><div style={{ height: '43%' }}><span>Seg</span></div><div style={{ height: '68%' }}><span>Ter</span></div><div style={{ height: '52%' }}><span>Qua</span></div><div style={{ height: '82%' }}><span>Qui</span></div><div style={{ height: '61%' }}><span>Sex</span></div><div style={{ height: '100%' }}><span>Sáb</span></div><div style={{ height: '73%' }}><span>Dom</span></div></div><p className="admin-report-caption">Dados ilustrativos para demonstração do painel.</p></section>
+const reportDateKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Maputo' })
+const reportDayLabel = new Intl.DateTimeFormat('pt-MZ', { weekday: 'short', day: 'numeric', timeZone: 'Africa/Maputo' })
+
+function Reports({ payments }) {
+  const [now] = useState(() => Date.now())
+  const days = new Map(Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(now - (6 - index) * 86_400_000)
+    return [reportDateKey.format(date), { label: reportDayLabel.format(date), total: 0 }]
+  }))
+  for (const payment of payments) {
+    if (payment.status !== 'confirmed' || !payment.paid_at) continue
+    const date = new Date(payment.paid_at)
+    if (!Number.isFinite(date.getTime())) continue
+    const day = days.get(reportDateKey.format(date))
+    if (day) day.total += Number(payment.amount)
+  }
+  const values = [...days.values()]
+  const max = Math.max(1, ...values.map((day) => day.total))
+  const total = values.reduce((sum, day) => sum + day.total, 0)
+  return (
+    <section className="admin-panel admin-report-panel">
+      <div className="admin-panel-heading"><div><h2>Vendas dos últimos 7 dias</h2><p>Total confirmado em MZN</p></div><strong>{formatMzn(total)}</strong></div>
+      {total > 0 ? (
+        <div className="admin-bars" aria-label="Pagamentos confirmados por dia">
+          {[...days].map(([key, day]) => (
+            <div key={key} style={{ height: Math.max(1, (day.total / max) * 100) + '%' }} title={`${day.label} · ${formatMzn(day.total)}`} aria-label={`${day.label} · ${formatMzn(day.total)}`}><span>{day.label}</span></div>
+          ))}
+        </div>
+      ) : <p className="admin-data-message">Ainda não há pagamentos confirmados neste período.</p>}
+    </section>
+  )
 }
 
 function Settings({ admin }) {

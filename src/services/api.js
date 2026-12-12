@@ -1,15 +1,31 @@
-const defaultApiUrl = 'https://malvinolux.onrender.com/api/v1'
+const defaultApiUrl = import.meta.env.DEV ? '/api/v1' : 'https://malvinolux.onrender.com/api/v1'
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || defaultApiUrl).replace(/\/+$/, '')
 
 function readableError(data, fallback) {
-  if (typeof data === 'string') return data
+  if (typeof data === 'string' && data.trim()) return data.trim()
   if (data?.detail) return String(data.detail)
   if (data && typeof data === 'object') {
-    return Object.entries(data)
+    const message = Object.entries(data)
       .map(([field, value]) => `${field === 'non_field_errors' ? '' : `${field}: `}${Array.isArray(value) ? value.join(' ') : String(value)}`)
       .join(' ')
+    return message || fallback
   }
   return fallback
+}
+
+class ApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function responseError(response) {
+  const contentType = response.headers.get('content-type') || ''
+  const data = contentType.includes('application/json')
+    ? await response.json().catch(() => null)
+    : contentType.includes('text/plain') ? await response.text().catch(() => null) : null
+  return new ApiError(readableError(data, `Erro ${response.status} ao comunicar com o backend.`), response.status)
 }
 
 export async function apiRequest(path, { token, ...options } = {}) {
@@ -26,15 +42,18 @@ export async function apiRequest(path, { token, ...options } = {}) {
   let response
   try {
     response = await fetch(`${API_BASE_URL}/${path.replace(/^\/+/, '')}`, { ...options, headers, body })
-  } catch {
-    throw new Error(`Não foi possível contactar o backend em ${API_BASE_URL}. Confirma se o Django está activo.`)
+  } catch (error) {
+    if (options.signal?.aborted) throw error
+    throw new ApiError('Não foi possível contactar a loja. Tenta novamente.', 0)
   }
 
+  if (!response.ok) throw await responseError(response)
   if (response.status === 204) return null
   const contentType = response.headers.get('content-type') || ''
-  const data = contentType.includes('application/json') ? await response.json() : await response.text()
-  if (!response.ok) throw new Error(readableError(data, `Erro ${response.status} ao comunicar com o backend.`))
-  return data
+  if (contentType.includes('application/json')) {
+    try { return await response.json() } catch { /* Report the invalid API response below. */ }
+  }
+  throw new ApiError('A loja recebeu uma resposta inválida do servidor. Tenta novamente.', 502)
 }
 
 export function listResults(data) {
@@ -46,7 +65,7 @@ export const authApi = {
   register: (details) => apiRequest('auth/register/', { method: 'POST', body: details }),
   login: (credentials) => apiRequest('auth/login/', { method: 'POST', body: credentials }),
   logout: (token) => apiRequest('auth/logout/', { method: 'POST', token }),
-  current: (token) => apiRequest('auth/me/', { token }),
+  current: (token, signal) => apiRequest('auth/me/', { token, signal }),
 }
 
 export const catalogApi = {
@@ -66,20 +85,20 @@ export const cartApi = {
 export const ordersApi = {
   list: (token) => apiRequest('orders/', { token }),
   checkout: (token, method, notes = '') => apiRequest('orders/', { method: 'POST', token, body: { method, notes } }),
+  stripePayment: (token, orderId, action = 'refresh') => apiRequest(`orders/${orderId}/stripe/`, { method: 'POST', token, body: { action } }),
   invoice: async (token, orderId) => {
     let response
     try {
       response = await fetch(`${API_BASE_URL}/orders/${orderId}/invoice/`, {
-        headers: { Accept: '*/*', Authorization: `Token ${token}` },
+        headers: { Accept: 'application/pdf, application/json', Authorization: `Token ${token}` },
       })
     } catch {
       throw new Error('Nao foi possivel contactar o backend para abrir a factura.')
     }
 
-    if (!response.ok) {
-      const contentType = response.headers.get('content-type') || ''
-      const data = contentType.includes('application/json') ? await response.json() : await response.text()
-      throw new Error(readableError(data, `Erro ${response.status} ao abrir a factura.`))
+    if (!response.ok) throw await responseError(response)
+    if (!response.headers.get('content-type')?.includes('application/pdf')) {
+      throw new ApiError('O servidor devolveu uma factura num formato inválido.', 502)
     }
     return response.blob()
   },
