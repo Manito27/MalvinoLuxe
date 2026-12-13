@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { authApi, listResults, ordersApi } from '../../services/api.js'
-import { formatMzn } from '../../utils/currency.js'
+import { formatCurrency } from '../../utils/currency.js'
 import './AccountModal.css'
 
 function AccountModal({ isOpen, ...props }) {
@@ -199,8 +199,8 @@ function CustomerOrderCard({ order, token }) {
       {status === 'cancelled' && <p className="account-order-cancelled">Esta encomenda foi cancelada.</p>}
       <details className="account-order-details">
         <summary>Ver detalhes da encomenda</summary>
-        <div className="account-order-items">{(order.items || []).map((item) => <div className="account-order-item" key={item.id}><span>{item.product_name} <small>x {item.quantity}</small></span><strong>{formatMzn(item.line_total ?? Number(item.unit_price) * Number(item.quantity))}</strong></div>)}</div>
-        <div className="account-order-total"><span>Total da encomenda</span><strong>{formatMzn(order.total)}</strong></div>
+        <div className="account-order-items">{(order.items || []).map((item) => <div className="account-order-item" key={item.id}><span>{item.product_name} <small>x {item.quantity}</small></span><strong>{formatCurrency(item.line_total ?? Number(item.unit_price) * Number(item.quantity), order.currency)}</strong></div>)}</div>
+        <div className="account-order-total"><span>Total da encomenda</span><strong>{formatCurrency(order.total, order.currency)}</strong></div>
         <p className="account-order-payment">Pagamento: {payment ? payment.status === 'pending' && ['cash', 'bank_transfer'].includes(payment.method) ? `${payment.method_label || payment.method} - aguarda aprovação do administrador` : `${payment.method_label || payment.method} - ${payment.status_label || payment.status}` : 'A aguardar pagamento'}</p>
         {payment?.invoice_available && <div className="account-order-receipt-actions"><button className="account-order-receipt" type="button" onClick={() => openInvoice(false)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar factura...' : 'Visualizar factura'}</button><button className="account-order-receipt account-order-receipt-print" type="button" onClick={() => openInvoice(true)} disabled={isOpeningInvoice}>{isOpeningInvoice ? 'A preparar...' : 'Imprimir factura'}</button></div>}
         {invoiceError && <p className="account-order-receipt-error" role="alert">{invoiceError}</p>}

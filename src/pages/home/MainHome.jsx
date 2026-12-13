@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import AccountModal from '../../components/auth/AccountModal.jsx'
 import heroImage from '../../assets/img/Fundo1.png'
 import { cartApi, catalogApi, listResults, normalizeImageUrl, ordersApi, paymentsApi } from '../../services/api.js'
-import { formatMzn } from '../../utils/currency.js'
+import { formatCurrency } from '../../utils/currency.js'
 import './MainHome.css'
 
 const copyrightYear = new Date().getFullYear()
@@ -42,7 +42,7 @@ const paymentMethods = [
   { value: 'emola', label: 'e-Mola', detail: 'Checkout seguro PaySuite' },
   { value: 'credit_card', label: 'Cartão bancário', detail: 'Visa ou Mastercard via PaySuite' },
   { value: 'visa', label: 'Cartão Visa', detail: 'Checkout seguro Stripe', icon: '/payment-methods/visa.svg' },
-  { value: 'stripe', label: 'Pagamento internacional', detail: 'Moeda local e métodos compatíveis pela Stripe' },
+  { value: 'stripe', label: 'Pagamento internacional', detail: 'Métodos compatíveis em EUR pela Stripe' },
   { value: 'mbway', label: 'MB WAY', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/mb-way.svg', testOnly: true },
   { value: 'paypal', label: 'PayPal', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/paypal.svg', testOnly: true },
   { value: 'apple_pay', label: 'Apple Pay', detail: 'Teste · nenhuma cobrança real', icon: '/payment-methods/apple-pay.svg', testOnly: true },
@@ -79,6 +79,7 @@ function SocialIcon({ name }) {
 }
 
 function MainHome({ session, onSession, onLogout }) {
+  const storefrontRef = useRef(null)
   const customerToken = session?.account?.role === 'customer' ? session.token : null
   const isCustomer = Boolean(customerToken)
   const [products, setProducts] = useState([])
@@ -169,6 +170,27 @@ function MainHome({ session, onSession, onLogout }) {
       return matchesCategory && matchesSearch
     })
   }, [categoryFilter, products, searchTerm])
+
+  useEffect(() => {
+    if (!window.IntersectionObserver) return undefined
+
+    const outsideViewport = new WeakSet()
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const { target, isIntersecting, intersectionRatio, boundingClientRect, rootBounds } = entry
+        if (!isIntersecting) {
+          outsideViewport.add(target)
+          target.dataset.scrollReveal = ''
+        } else if (intersectionRatio >= 0.2 && outsideViewport.delete(target)) {
+          target.dataset.scrollReveal = boundingClientRect.top < (rootBounds?.top ?? 0) ? 'from-top' : 'from-bottom'
+        }
+      }
+    }, { threshold: [0, 0.2] })
+
+    storefrontRef.current.querySelectorAll('[data-scroll-reveal]').forEach((element) => observer.observe(element))
+    return () => observer.disconnect()
+  }, [visibleProducts])
+
   const selectCategory = (category) => {
     setCategoryFilter(category)
     setCategoryMenuOpen(false)
@@ -180,6 +202,7 @@ function MainHome({ session, onSession, onLogout }) {
     : guestCart
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = isCustomer ? Number(serverCart?.subtotal || 0) : cartItems.reduce((total, item) => total + item.price * item.quantity, 0)
+  const cartCurrency = serverCart?.currency || cartItems[0]?.price_currency
   const pendingStripeCheckout = isCustomer ? serverCart?.stripe_checkout : null
   const choosingPayment = checkoutStep === 'payment' && !pendingStripeCheckout
   const hasCartContent = cartItems.length > 0 || Boolean(pendingStripeCheckout)
@@ -196,8 +219,7 @@ function MainHome({ session, onSession, onLogout }) {
   const isStripePayment = stripePaymentMethods.includes(selectedPaymentMethod)
   const paymentActionLabel = selectedMethod?.testOnly
     ? 'Simular pagamento de teste'
-    : paymentActionLabels[selectedPaymentMethod] ?? `Pagar ${formatMzn(cartTotal)}`
-  const paymentTotalLabel = selectedPaymentMethod === 'stripe' ? 'Total da encomenda em MZN' : 'Total a pagar'
+    : paymentActionLabels[selectedPaymentMethod] ?? `Pagar ${formatCurrency(cartTotal, cartCurrency)}`
 
   const refreshCart = async () => {
     const cart = await cartApi.current(customerToken)
@@ -290,7 +312,7 @@ function MainHome({ session, onSession, onLogout }) {
       }
       if (selectedPaymentMethod === 'bank_transfer') {
         const account = paymentConfig.bank_transfer_account
-        setOrderMessage(`Encomenda ${order.order_number} criada. Transfere ${formatMzn(order.total)} para a conta ${account}, indicando ${order.order_number} como referência. Aguarda a confirmação do administrador para imprimir a factura.`)
+        setOrderMessage(`Encomenda ${order.order_number} criada. Transfere ${formatCurrency(order.total, order.currency)} para a conta ${account}, indicando ${order.order_number} como referência. Aguarda a confirmação do administrador para imprimir a factura.`)
         setCheckoutStep('cart')
         await refreshCart()
         return
@@ -306,7 +328,7 @@ function MainHome({ session, onSession, onLogout }) {
         setServerCart((cart) => cart && {
           ...cart,
           stripe_checkout: {
-            order_id: order.id, order_number: order.order_number, amount: order.total,
+            order_id: order.id, order_number: order.order_number, amount: order.total, currency: order.currency,
           },
         })
         setCheckoutStep('cart')
@@ -371,7 +393,7 @@ function MainHome({ session, onSession, onLogout }) {
   }
 
   return (
-    <div className="storefront">
+    <div className="storefront" ref={storefrontRef}>
       <div className="announcement-bar">
         <p>Elegância para todos os dias</p>
         <a href="#colecao">Descobre a nova coleção <span aria-hidden="true">↗</span></a>
@@ -412,7 +434,7 @@ function MainHome({ session, onSession, onLogout }) {
 
       <main id="inicio">
         <section className="editorial-hero" aria-labelledby="hero-title">
-          <div className="hero-copy">
+          <div className="hero-copy" data-scroll-reveal="">
             <p className="eyebrow">Coleção Primavera · 2026</p>
             <h1 id="hero-title">O essencial<br />bem vestido.</h1>
             <p className="hero-description">Peças intemporais, pensadas para acompanhar o teu ritmo e marcar presença em qualquer ocasião.</p>
@@ -425,7 +447,7 @@ function MainHome({ session, onSession, onLogout }) {
         </section>
 
         <section className="collection-section" id="colecao" aria-labelledby="collection-title">
-          <div className="section-heading">
+          <div className="section-heading" data-scroll-reveal="">
             <div><p className="eyebrow">Escolhas Malvino Luxe</p><h2 id="collection-title">Peças para ficar.</h2></div>
             {(categoryFilter !== 'Todas' || searchTerm.trim()) && <button className="text-link" type="button" onClick={() => { setCategoryFilter('Todas'); setSearchTerm('') }}>Limpar filtros</button>}
           </div>
@@ -440,6 +462,7 @@ function MainHome({ session, onSession, onLogout }) {
               {visibleProducts.map((product) => (
                 <article
                   className="product-card"
+                  data-scroll-reveal=""
                   key={product.id}
                   role="button"
                   tabIndex="0"
@@ -459,7 +482,7 @@ function MainHome({ session, onSession, onLogout }) {
                   </div>
                   <div className="product-info">
                     <div><p className="product-category">{product.category}</p><h3>{product.name}</h3></div>
-                    <p className="product-price">{formatMzn(product.price)}</p>
+                    <p className="product-price">{formatCurrency(product.price, product.price_currency)}</p>
                   </div>
                   {productTones[product.tone] && <div className="product-tone"><span className={`tone-dot tone-${product.tone}`} aria-hidden="true" /><span>{productTones[product.tone]}</span></div>}
                 </article>
@@ -468,7 +491,7 @@ function MainHome({ session, onSession, onLogout }) {
           ) : !catalogLoading && !catalogError && <p className="empty-search">{categoryFilter !== 'Todas' ? 'Ainda não há artigos na categoria ' + categoryFilter + '.' : searchTerm ? 'Não encontramos artigos para "' + searchTerm + '". Experimenta outra pesquisa.' : 'Ainda não há artigos no catálogo.'}</p>}
         </section>
 
-        <section className="brand-note" id="sobre">
+        <section className="brand-note" id="sobre" data-scroll-reveal="">
           <p className="eyebrow">Menos, melhor</p>
           <p>Uma seleção cuidada de essenciais contemporâneos. <span>Feitos para usar, feitos para durar.</span></p>
           <a className="text-link" href="#colecao">Conhece a Malvino Luxe <Icon name="arrow" size={15} /></a>
@@ -476,7 +499,7 @@ function MainHome({ session, onSession, onLogout }) {
       </main>
 
       <footer className="site-footer" id="contacto">
-        <div className="footer-main">
+        <div className="footer-main" data-scroll-reveal="">
           <div className="footer-brand-column">
             <a className="wordmark footer-wordmark" href="#inicio">Malvino <span>Luxe</span></a>
             <p>Veste o que fica. Essenciais contemporâneos para todos os dias.</p>
@@ -486,7 +509,7 @@ function MainHome({ session, onSession, onLogout }) {
           </div>
           <div className="footer-column"><h2>Explorar</h2><a href="#colecao">Coleção</a><a href="#sobre">A marca</a><a href="#contacto">Contacto</a></div>
           <div className="footer-column"><h2>Contactos</h2><p>Para apoio, dúvidas sobre artigos e encomendas, fala connosco pelas redes sociais.</p><a href="#redes-sociais">Instagram, Facebook e TikTok</a></div>
-          <div className="footer-column"><h2>Informações</h2><p>Moda, calçado e acessórios.</p><p>Preços apresentados em Meticais (MZN).</p><p>Moçambique</p></div>
+          <div className="footer-column"><h2>Informações</h2><p>Moda, calçado e acessórios.</p><p>Moçambique</p></div>
         </div>
         <div className="footer-bottom"><span>© {copyrightYear} Malvino Luxe</span><span>Elegância para todos os dias</span></div>
       </footer>
@@ -501,7 +524,7 @@ function MainHome({ session, onSession, onLogout }) {
                 <p className="eyebrow">{selectedProduct.category}</p>
                 <h2 id="product-details-title">{selectedProduct.name}</h2>
                 {selectedProduct.label && <span className="product-details-label">{selectedProduct.label}</span>}
-                <p className="product-details-price">{formatMzn(selectedProduct.price)}</p>
+                <p className="product-details-price">{formatCurrency(selectedProduct.price, selectedProduct.price_currency)}</p>
                 {selectedProduct.description && <p className="product-details-description">{selectedProduct.description}</p>}
                 <dl className="product-details-meta">
                   {productTones[selectedProduct.tone] && <div><dt>Cor</dt><dd><span className={`tone-dot tone-${selectedProduct.tone}`} aria-hidden="true" />{productTones[selectedProduct.tone]}</dd></div>}
@@ -558,10 +581,9 @@ function MainHome({ session, onSession, onLogout }) {
                   )}
                   {!paymentConfig && !cartError && <p className="cart-payment-note" role="status">A carregar métodos de pagamento…</p>}
                   {selectedPaymentMethod === 'visa' && <p className="cart-payment-note">Introduz os dados do cartão na página segura da Stripe.</p>}
-                  {selectedPaymentMethod === 'stripe' && <p className="cart-payment-note">A Stripe mostra o total na moeda disponível antes de pagares. A taxa de câmbio pode incluir uma comissão, e o teu banco pode aplicar taxas próprias.</p>}
                   {isStripePayment && paymentConfig.stripe_test_mode && <p className="cart-payment-note">Modo de teste Stripe. Nenhuma cobrança real.</p>}
                   {selectedPaymentMethod === 'cash' && <p className="cart-payment-note">O administrador confirma a recepção do dinheiro antes de disponibilizar a factura.</p>}
-                  {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-note">Transfere {formatMzn(cartTotal)} para a conta <strong>{paymentConfig.bank_transfer_account}</strong>. Usa o número da encomenda como referência.</p>}
+                  {selectedPaymentMethod === 'bank_transfer' && <p className="cart-payment-note">Transfere {formatCurrency(cartTotal, cartCurrency)} para a conta <strong>{paymentConfig.bank_transfer_account}</strong>. Usa o número da encomenda como referência.</p>}
                 </section>
               ) : (
                 <>
@@ -573,7 +595,9 @@ function MainHome({ session, onSession, onLogout }) {
                         <div className="cart-item-copy">
                           <p className="product-category">{item.category}</p>
                           <h3>{item.name}</h3>
-                          <p className="cart-item-price">{formatMzn(item.price)}</p>
+                          {(!pendingStripeCheckout?.currency || pendingStripeCheckout.currency === item.price_currency) && (
+                            <p className="cart-item-price">{formatCurrency(item.price, item.price_currency)}</p>
+                          )}
                           <div className="cart-quantity">
                             <button type="button" aria-label={`Diminuir quantidade de ${item.name}`} onClick={() => changeQuantity(item, item.quantity - 1)} disabled={Boolean(pendingStripeCheckout) || cartBusy}>−</button>
                             <span>{item.quantity}</span>
@@ -591,8 +615,8 @@ function MainHome({ session, onSession, onLogout }) {
             {!cartLoading && hasCartContent && (
               <footer className="cart-summary">
                 <div className="cart-total">
-                  <span>{pendingStripeCheckout ? `Encomenda ${pendingStripeCheckout.order_number}` : choosingPayment ? paymentTotalLabel : 'Subtotal'}</span>
-                  <strong>{formatMzn(pendingStripeCheckout?.amount ?? cartTotal)}</strong>
+                  <span>{pendingStripeCheckout ? `Encomenda ${pendingStripeCheckout.order_number}` : choosingPayment ? 'Total a pagar' : 'Subtotal'}</span>
+                  <strong>{formatCurrency(pendingStripeCheckout?.amount ?? cartTotal, pendingStripeCheckout?.currency || cartCurrency)}</strong>
                 </div>
                 {pendingStripeCheckout ? (
                   <>
